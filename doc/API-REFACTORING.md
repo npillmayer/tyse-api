@@ -1,7 +1,9 @@
 # Refactoring the TySE extension API
 
-**Discussion draft · 13 December 2026.** The package names and moves in this note
-are proposals. The experiments used temporary copies of the modules.
+**Status · 13 December 2026.** The first migration step is complete.
+[`compose`](../compose/README.md) and [`flow`](../flow/README.md) now live in
+`tyse-api`. The rendering split and document placement hook remain proposals.
+The measurements below distinguish the original experiments from the current API.
 
 The existing sibling module [`tyse`](../../tyse/README.md) is home to the
 typesetter. [`cmd/tyse`](../../tyse/cmd/tyse/main.go) starts the CLI and
@@ -32,8 +34,8 @@ or a drawing target without importing either TySE module.
 
 | Client goal | API used by the client | Owner of the final decision |
 | --- | --- | --- |
-| Measure a paragraph, compose a custom row or try a prefix | Proposed `tyse-api/compose` based on `pagelayout/extension` | `layout` checks geometry and exact cuts, `content` checks source associations, the facade checks callback scope and issued results |
-| Fill a separate FIFO of custom blocks | Proposed `tyse-api/flow` based on `BlockFlow` | The flow accepts a selection only against its original version |
+| Measure a paragraph, compose a custom row or try a prefix | [`tyse-api/compose`](../compose/README.md) | `layout` checks geometry and exact cuts, `content` checks source associations, the facade checks callback scope and issued results |
+| Fill a separate FIFO of custom blocks | [`tyse-api/flow`](../flow/README.md) | The flow accepts a selection only against its original version |
 | Supply template constraints or filter templates | Existing `template.ConstraintLoader` and `pagelayout.TemplateEligibility` | Template loader and paginator respectively |
 | Insert a custom item into a document flow | Requires an admission and placement contract for that case | Paginator owns source progress, competing placements and final selection |
 | Recolor text or suppress backgrounds | Existing `print.Transform` and `print.Rewrite` | `print` constructs a new logical page, the target checks renderability |
@@ -45,14 +47,14 @@ every stage, a second copy of the value types, or a global extension registry. T
 engines define the Go interfaces they call. For instance,
 [layout.ContainerExecutor](../../css-box-layout/layout/extension.go) lets the CSS
 engine ask for an intrinsic measurement or a completed interior. The application
-supplies an [execution](../../pagelayout/extension/execution.go) that implements the
+supplies an [execution](../compose/execution.go) that implements the
 interface. The engine can call it without importing the facade.
 
 A later Starlark binding could expose the same services through a common namespace.
 It would have to preserve capability identity, callback lifetimes and exact
 continuations. The Go refactoring can proceed independently of that choice.
 
-## What the import graph says
+## Import graph before extraction
 
 Counts below come from `go list -deps`, excluding the package itself, the standard
 library and test imports. They include other packages in the same module. These
@@ -73,13 +75,11 @@ and binary size were outside the study.
 | `docrender/pdf` | 58 | Print, typography, khipu and Folio |
 | `docrender/adapter/pagelayout` | 82 | Page decoration conversion plus PDF through one convenience binding |
 
-No production engine imports `pagelayout/extension`. The existing facade already
-runs without the root paginator, template solver, concrete typography or PDF. Moving
-it gives `tyse-api` responsibility for the programming model and its documentation. Its
-dependency count stayed at 27. Leaving it in `pagelayout` would also be defensible
-if the intention were to offer exactly the same high-level API as a permanent
-feature of a standalone pagination library. Maintaining two facades would add
-versioning work and obscure which contract is authoritative.
+The original facade already ran without the root paginator, template solver,
+concrete typography or PDF. The move gives `tyse-api` responsibility for the
+programming model and its documentation. The production dependency count
+stayed at 27. The [current dependency diagram](../../pagelayout/doc/API.md#current-package-dependencies)
+shows both packages and the engine interfaces they use.
 
 Package independence and module version selection are different concerns. For
 example, `pagelayout` and `docrender` currently request different versions of
@@ -110,7 +110,7 @@ Three existing concepts deserve different treatment.
 
 For example, placing the same finished paragraph twice at disjoint coordinates
 can satisfy every geometry check while claiming the same source text twice. The
-[checked constructors](../../pagelayout/extension/box.go) call `content.ValidateBox`
+[checked constructors](../compose/box.go) call `content.ValidateBox`
 in addition to geometric assembly. Reusing an empty spacer carries no such claim.
 This is a reason to preserve the two checks even where the constructors have the
 same names.
@@ -132,7 +132,7 @@ cannot invent a cut or omit a fitting one and report exhaustion. The formatter's
 choice of arrangement and the engine's verification of it belong on opposite sides
 of this interface.
 
-Move the checked constructors with the facade into `tyse-api/compose`. Put
+The checked constructors live in `tyse-api/compose`. Put
 TeX-like alignment rules, stretch and shrink policies, labels and higher-level
 composition there as they become useful. The
 [existing `HBox`, `VBox`, `HSpace` and `VSpace` operations](../../css-box-layout/layout/packing.go)
@@ -147,14 +147,14 @@ would create an import cycle.
 
 ## Content and pagination
 
-Move [the existing facade](../../pagelayout/extension/doc.go) as a unit first. Keep
-`Content`, `Item`, `LayoutService`, `Selection` and `Execution` together with the
+[The composition API](../compose/doc.go) keeps `Content`, `Item`, `LayoutService`,
+`Selection` and `Execution` together with the
 producers, formatters and fragmenters they support. A client can inspect a child and
 try several layouts without consuming the parent. A
-[selection](../../pagelayout/extension/layout.go) pairs a finished box with progress
+[selection](../compose/layout.go) pairs a finished box with progress
 and the exact remainder needed to resume through the same service.
 
-The facade's [execution code](../../pagelayout/extension/hook_run.go#L173) can
+The facade's [execution code](../compose/hook_run.go#L173) can
 require a complete issued result for each required child because it knows which
 trials the callback was allowed to perform. A composite made from a subset of
 children cannot establish a parent continuation. Doing that would require
@@ -179,12 +179,10 @@ Keep source projection, preparation, continuations, detached output,
 
 ### Two distinct kinds of flow
 
-[BlockFlow](../../pagelayout/block_flow.go) holds a persistent register of
+[BlockFlow](../flow/block_flow.go) holds a persistent register of
 `content.Block` entries. It can try and accept a prefix, including a partial entry
 or a zero-height completion. It depends only on content, layout and registers. It
-can live beside the facade without pulling in the paginator. One alternative for a
-reusable standalone queue is `pagelayout/blockflow`. Choose one home based on who is
-expected to use it.
+lives in `tyse-api/flow` and can be used independently of `tyse-api/compose`.
 
 The [document state](../../pagelayout/state.go#L145) instead holds a bank of
 `content.Box` entries with a source plan and continuation state.
@@ -274,8 +272,7 @@ counting method as the production graph above.
 **Composition and flow.** After moving the packages and adjusting package
 declarations and imports, 56 top-level tests and six examples passed. The full
 `pagelayout` suite also passed in a temporary Go workspace after redirecting test
-imports, proof paths and the dependency check. This demonstrates that the production
-code can move. Independent testing still requires reorganizing the tests.
+imports, proof paths and the dependency check. These temporary test imports were removed during the migration.
 
 **Rendering.** Both decoration bindings shared one converter. The neutral adapter
 lost its dependencies on PDF and Folio. The adapter, PDF and print tests passed.
@@ -283,16 +280,17 @@ lost its dependencies on PDF and Folio. The adapter, PDF and print tests passed.
 The study covered package separation. It did not migrate the application or test an
 end-to-end TySE build.
 
-## Suggested migration sequence
+## Migration status
 
-1. Initialize `tyse-api` as a separate library module. Move `pagelayout/extension` into
-   `tyse-api/compose` and extract `BlockFlow` into `tyse-api/flow`. Update the
-   package guides, dependency diagrams and examples together.
-2. Preserve independent tests in the same change. Thirteen remaining pagination test
-   files import the facade. Move cross-module examples, rendering proofs and
-   fixtures up with the API. Split tests that rely on private helpers so native
-   invariants remain tested in their own modules. Give the API its own dependency
-   checks and run each module outside the workspace as well.
+1. **Complete.** The `tyse-api` library module contains [`compose`](../compose/)
+   and [`flow`](../flow/). The former `pagelayout/extension` API retains its
+   exported names under `compose`. The custom queue operations now use the
+   `flow` qualifier. Document pagination remains in `pagelayout`.
+2. **Complete with step 1.** Cross-module tests live in
+   [`internal/integration`](../internal/integration/) alongside the package
+   tests. The [proof fixtures](../compose/testdata/proof/README.md) travel
+   with the composition examples. Native preparation, failure and cleanup
+   checks remain in the engine. Each module runs its own tests independently.
 3. Separate the PDF binding and update direct application callers. This change can
    proceed independently of the layout work.
 4. Choose a concrete document feature before adding a page hook. Determine whether
@@ -302,10 +300,6 @@ end-to-end TySE build.
 
 ## Decisions still open
 
-- Should the standalone pagination library promise the full authoring facade, or
-  should `tyse-api` own its evolution?
-- Would independent clients use `BlockFlow` enough to justify keeping it in
-  `pagelayout/blockflow`?
 - Would moving the packing helpers out of the public CSS namespace improve usability
   enough to warrant another package?
 - Which custom content should participate in document pagination first? The anchored

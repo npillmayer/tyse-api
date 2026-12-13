@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "status": "BOX-EXT-00 contract; native Box adaptation and composition implemented in BOX-EXT-03; supplied-text preparation implemented in BOX-EXT-04; scoped execution implemented in BOX-EXT-05; indivisible flow acceptance implemented in BOX-EXT-06",
+  "selection": [
+    {"id":"complete-selection","outcome":"complete","valid":true,"box_valid":true,"progress":true,"rest":"exhausted","input_unchanged":true},
+    {"id":"partial-selection","outcome":"partial","valid":true,"box_valid":true,"progress":true,"rest":"exact-remainder","input_unchanged":true},
+    {"id":"no-fit-selection","outcome":"no-fit","valid":true,"box_valid":false,"progress":false,"rest":"same-input","input_unchanged":true},
+    {"id":"exhausted-selection","outcome":"exhausted","valid":true,"box_valid":false,"progress":false,"rest":"same-exhausted-input","input_unchanged":true},
+    {"id":"failed-selection","outcome":"error","valid":false,"box_valid":false,"progress":false,"rest":"invalid","input_unchanged":true},
+    {"id":"interrupted-after-candidate","outcome":"interrupted","valid":false,"box_valid":false,"progress":false,"rest":"invalid","input_unchanged":true},
+    {"id":"zero-height-logical-completion","outcome":"complete","valid":true,"box_valid":true,"progress":true,"rest":"exhausted","input_unchanged":true,"box_size":[0,0],"logical_units":1}
+  ],
+  "native_spacing": [
+    {"id":"native-vbox-adapter","core_case":"native-vbox-spacing","root_frames":[[3,5,20,10],[2,4,30,15]],"placed_frames":[[3,5,20,10],[2,30,30,15]],"border_gap":15},
+    {"id":"native-hbox-adapter","core_case":"native-hbox-spacing","root_frames":[[3,5,20,10],[0,0,12,0],[2,4,30,15]],"placed_frames":[[3,5,20,10],[30,0,12,0],[44,4,30,15]]}
+  ],
+  "text_bounds": [
+    {"id":"permitted-horizontal-text","allocation":[40,10],"text":[-2,0,47,10],"allow_text_overflow":true,"receiver":[40,10],"fits":true},
+    {"id":"unpermitted-horizontal-text","allocation":[40,10],"text":[-2,0,47,10],"allow_text_overflow":false,"receiver":[40,10],"fits":false},
+    {"id":"vertical-text-overflow","allocation":[40,10],"text":[-2,-1,47,11],"allow_text_overflow":true,"receiver":[40,10],"fits":false},
+    {"id":"structural-overflow-not-text","allocation":[41,10],"text":[0,0,40,10],"allow_text_overflow":true,"receiver":[40,10],"fits":false}
+  ],
+  "generated_text": [
+    {"id":"supplied-text-reuse","text":"AA BB CC","word_widths":[20,20,20],"space_width":5,"line_height":10,"style":"one resolved style, normal whitespace, LTR","origin":"generated:label","prepared_inputs":1,"intrinsic":[20,70],"trials":[{"width":70,"lines":1,"height":10},{"width":40,"lines":3,"height":30}],"prior_result_unchanged":true},
+    {"id":"prepare-failure","text":"AA BB CC","inject":"preparer sentinel after itemization","content_valid":false,"partial_result":false,"source_unchanged":true,"cause_preserved":true}
+  ],
+  "ownership": [
+    {"id":"independent-local-ids","input":[{"snapshot":"A","tree":1,"box":7},{"snapshot":"B","tree":1,"box":7}],"expect":"distinct qualified origins and coverage; both payloads paint"},
+    {"id":"duplicate-source-coverage","action":"place two trial Boxes for the same selected logical scope in one HBox","expect":"adapter rejects undeclared duplicate consumption; original Content and trials remain reusable"},
+    {"id":"empty-source-versus-spacer","action":"compare zero-height sourced paragraph with EmptyBox(0,0)","expect":"paragraph retains source obligations; spacer carries no source claim; dimensions alone prove neither exhaustion nor progress"},
+    {"id":"after-execution-close","action":"retain only assembled Box, close LayoutService and PreparationSession, keep borrowed fonts alive","expect":"inspection and painting succeed without shaping/layout; Content execution rejects closed services"},
+    {"id":"no-checkpoint-in-output","action":"retain Selection.Box and release Selection and remainder handles","expect":"Box retains frozen coverage/output but no resumable checkpoint, service, fitter or trial workspace"},
+    {"id":"scope-and-callback-failure","action":"foreign/stale input or backend sentinel during layout","expect":"no Selection or register advance; previous output and exact input preserved; cause/source context inspectable"},
+    {"id":"source-width-preserved","action":"offer containing width 200 to a source block of width 300 with zero edges; extract its paragraph separately at width 120","expect":"block allocation remains 300 and may not fit; detached paragraph uses line measure 120 without source-owner edges"}
+  ]
+}

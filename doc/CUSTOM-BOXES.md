@@ -5,8 +5,9 @@ place a box between two paragraphs and let the ordinary paginator decide
 which page it belongs on. The CSS fitter already understands that arrangement.
 The [source resolver](../../pagelayout/content/load.go) now binds fixed
 interiors to source elements. The paginator fits a custom box even when it
-is the only content in the document. Delivery of the selected interior to
-the painter remains open.
+is the only content in the document. Each selected wrapper exposes its
+[frozen interior](../../pagelayout/content/selected.go#L79). `WalkPage`
+paints it in reading order at the wrapper's content origin.
 
 ## One document, one reading order
 
@@ -20,10 +21,12 @@ meaning in the current loader.
 <p>The increase was concentrated in December.</p>
 ```
 
-TySE would resolve `sales-chart` to an interior supplied by the extension.
-The document would keep the position and CSS style of the `div`. If the
-chart does not fit after the first paragraph, the paginator can try it
-in the next frame. The second paragraph stays behind it in reading order.
+The [bookshop example](../internal/integration/paint_custom_document_test.go)
+resolves `sales-chart` to three rows of month names, bars and sales figures.
+The [rendered page](../compose/testdata/proof/custom-document.svg) shows
+the chart in the position of the `div`, with its CSS background and padding.
+If the chart does not fit after the first paragraph, the paginator can try
+it in the next frame. The second paragraph follows it in reading order.
 
 ```text
 main register
@@ -87,18 +90,22 @@ This established placement and continuation for a fixed box in this fixture.
 The overlay bypassed the missing public binding.
 
 A second overlay used an image attachment as the interior and installed an
-image callback. Across both pages, [WalkPage](../../pagelayout/paint/paint.go#L147)
+image callback. Across both pages, [WalkPage](../../pagelayout/paint/paint.go#L148)
 visited the custom wrapper once and reported **zero images**.
 [WalkBox](../../pagelayout/paint/box.go#L22) reported the same image once
-when given the interior directly. The loss is visible before PDF rendering.
-[freezeFragment](../../pagelayout/content/fit.go#L562) copies geometry,
-containers, markers and paragraph results but omits the fitter's
-`CustomSelections()`. A correct page count alone would miss this failure.
+when given the interior directly. At the time of the experiment, the fragment
+omitted the fitter's `CustomSelections()`. A correct page count alone would
+miss this failure.
+
+[freezeFragment](../../pagelayout/content/fit.go#L563) now retains the
+finished interior for each selected wrapper. Frame composition moves the
+wrapper and checks the interior at its new content origin. The wrapper's
+height already accounts for the interior, so the flow advances only once.
 
 ## First implementation · place and paint a fixed box
 
-Deliver source binding and painting together. Start with one indivisible,
-fixed interior on an otherwise empty, static block in the main flow.
+The first implementation supports an indivisible, fixed interior on an
+otherwise empty, static block in the main flow.
 The [implementation plan](CUSTOM-BOXES-PLAN.md) tracks the work and the
 six acceptance cases.
 
@@ -121,11 +128,10 @@ six acceptance cases.
    Reuse finished-box traversal, accounting for the frame and wrapper offsets
    exactly once. Preserve ordering relative to surrounding paragraphs.
 
-The first end-to-end test should reproduce both frame sizes through the
-public API, close preparation and paint the selected pages. Check that the
-interior appears once, at the expected origin, between A and B. Repeat the
-walk to verify that painting needs no new layout. Include an ordinary
-unbound element as a control and a document containing only the custom box.
+The [end-to-end test](../../pagelayout/paint/custom_box_test.go) uses the
+public API, closes preparation and paints the selected pages twice. All six
+cases pass. In the padded case the wrapper stays at (13, 33) while the image
+appears once per pass at (17, 36), between paragraphs A and B.
 
 ## Subsequent work
 

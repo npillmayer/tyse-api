@@ -165,7 +165,20 @@ func fontPreparation(t *testing.T, name string) (*prep.Backend, *services) {
 	return selectedBoxPreparation(t, glyphing.SelectedFonts{Default: face.Resource.ID(), Size: 15 * dimen.BP, Faces: []glyphing.FaceEntry{face}})
 }
 
-const gentiumRegular = "fa09788adcc651d77eba7d96f8cc3a600d6484c58e3b4ff79c2b2464dbfea6f8"
+const (
+	gentiumRegular = "fa09788adcc651d77eba7d96f8cc3a600d6484c58e3b4ff79c2b2464dbfea6f8"
+	gentiumBold    = "716c4a16887550b13f40b408df5dad6c410c72a00867c5fe802a9ed483e3fb8d"
+)
+
+func gentiumPreparation(t *testing.T) (*prep.Backend, *services) {
+	t.Helper()
+	regular := boxTestFace(t, "../../../opentype/testdata/fonts/GentiumPlus-R.ttf", gentiumRegular)
+	bold := boxTestFace(t, "../../../tytui/demo/testdata/tables/fonts/GentiumPlus-Bold.ttf", gentiumBold)
+	return selectedBoxPreparation(t, glyphing.SelectedFonts{
+		Default: regular.Resource.ID(), Size: 15 * dimen.BP, Faces: []glyphing.FaceEntry{regular, bold},
+		Rules: []glyphing.SelectedRule{{Weight: 700, ResourceID: bold.Resource.ID()}},
+	})
+}
 
 func boxTestFace(t *testing.T, path, sha string) glyphing.FaceEntry {
 	t.Helper()

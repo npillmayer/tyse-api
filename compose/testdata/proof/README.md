@@ -146,3 +146,28 @@ Ordinary tests compare bytes without rewriting the fixture. Rendered and visuall
 inspected on 2026-12-12: repeated headings, fixed columns, retained text and split
 outer edges agree across three regions. The proof does not broaden source-document
 pagination/activation/search, spans, collapsed borders or cell splitting.
+
+## Custom box in document flow
+
+[The holiday rush](custom-document.svg) shows a fictional bookshop's sales
+between two HTML paragraphs. In
+[`TestCustomDocumentProof`](../../../internal/integration/paint_custom_document_test.go),
+the application's `ResolveBox` callback recognizes `data-tyse-box="sales-chart"`.
+It uses the host's resolved text style for the month names and counts.
+Each `HBox` combines two labels with a supplied bar image. A `VBox` stacks
+the three rows into a fixed 476 px interior. The `div` supplies 24 px of
+padding on each side and a dark background, filling the 524 px main frame.
+
+The label service closes before document preparation. The paginator selects
+the page, then the document session closes. Two passes through `Shipout`
+and `WalkPage` check the wrapper, bar positions, reading order and identical
+SVG bytes. The [pinned Gentium Plus faces](#supplied-group-proof) remain
+available for outlining. Viewing the SVG requires no installed fonts.
+
+Ordinary test runs compare the saved proof. To regenerate and inspect it
+from the `tyse-api` module root, run
+
+```sh
+TYSE_API_CUSTOM_DOCUMENT_PROOF="$PWD/compose/testdata/proof/custom-document.svg" go test ./internal/integration -run '^TestCustomDocumentProof$' -count=1
+rsvg-convert compose/testdata/proof/custom-document.svg -o /tmp/custom-document.png
+```

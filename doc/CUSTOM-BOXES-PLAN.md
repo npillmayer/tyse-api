@@ -18,18 +18,20 @@ paginator owns page selection throughout. No `BlockFlow` is required.
    CSS style. The acceptance test assigns the resolver directly.
 3. [x] Make [EmptyRange](../../pagelayout/content/empty.go) account for custom
    interiors. A document containing only the chart produces one page.
-4. [ ] Retain the selected interior from `CustomSelections()` in the
-   [frozen fragment](../../pagelayout/content/fit.go#L562). Associate it with
-   the selected wrapper and preserve it through frame composition. Keep
-   execution services out of the result.
-5. [ ] Visit the interior during the [content phase of page painting](../../pagelayout/paint/paint.go#L292).
-   Reuse finished-box traversal at the wrapper's content origin. Preserve
-   the decoration order and apply each offset once. Require all six cases
-   to pass without skips or overlays.
-6. [ ] Test invalid hosts, conflicting source claims and resolver errors.
-   Preserve error causes and reject the whole load on failure.
-7. [ ] Add a real-font example under [tyse-api/internal/integration](../internal/integration/)
-   and an SVG proof that shows the custom content among ordinary paragraphs.
+4. [x] Retain the finished box from `CustomSelections()` in the
+   [frozen fragment](../../pagelayout/content/fit.go#L563).
+   [SelectedBox.Interior](../../pagelayout/content/selected.go#L79) exposes
+   that box on its wrapper after frame composition and session closure.
+5. [x] Visit the interior during the [content phase of page painting](../../pagelayout/paint/paint.go#L331).
+   [Finished-box traversal](../../pagelayout/paint/box.go) starts at the
+   wrapper's content origin. Each wrapper receives one decoration callback
+   and each offset applies once.
+6. [x] Test invalid hosts, conflicting source claims and resolver errors.
+   The [loader tests](../../pagelayout/content/resolve_box_test.go#L82) check
+   that a failed load returns no document and preserves the original cause.
+7. [x] Add a [real-font example](../internal/integration/paint_custom_document_test.go)
+   and an [SVG proof](../compose/testdata/proof/custom-document.svg) of a
+   bookshop sales chart between two ordinary HTML paragraphs.
 8. [ ] Update the package guides, design documents and examples to describe
    the supported contract and remaining limits.
 
@@ -62,14 +64,42 @@ callbacks. In the padded case the wrapper stays at (13, 33) and grows to
 ## Verification · 14 December 2026
 
 The [loader tests](../../pagelayout/content/resolve_box_test.go) cover source
-order, copied metadata, CSS and routing, declined bindings, host and interior
-validation, and conflicting claims across two hosts.
+order, copied metadata, CSS, routing and declined bindings. Run them from
+`pagelayout` with `go test ./content -run '^TestResolveBox' -count=1`.
+Input, CSS profile and routing failures occur before the first resolver call.
+Once resolution starts, a failure returns a `*content.LoadError` with a
+diagnostic at the offending source element.
+
+| Diagnostic | Verified behavior |
+| --- | --- |
+| [`box.host`](../../pagelayout/content/resolve_box_test.go#L275) | Unsupported hosts and ancestors fail. Even collapsed whitespace, suppressed children and routed children count as source children. |
+| [`box.interior`](../../pagelayout/content/resolve_box_test.go#L166) | Invalid or splittable boxes and unsupported attachments fail. Repeated images identify the conflicting placement. [Overlapping paragraph ranges](../../pagelayout/content/resolve_box_test.go#L216) fail while adjacent ranges succeed. |
+| [`box.resolve`](../../pagelayout/content/resolve_box_test.go#L122) | A callback error stops resolution even after a successful binding. Both `errors.Is` and `errors.As` reach the original cause. |
 
 The [empty-range regression](../../pagelayout/content/empty_test.go) checks
 that a custom interior requires fitting while the adjacent empty spans can
 still be skipped. In `box_only`, the paginator selects one page with a
 100 × 20 px wrapper at (13, 23).
 
-All six cases now produce the expected page counts and wrapper geometry.
-The unbound control passes. The five bound cases still fail at the first
-paint pass because the image is missing. Steps 4 and 5 address this.
+The [selection test](../../pagelayout/content/selected_test.go#L22) checks
+which wrappers carry interiors in the full selection, a prefix, a resumed
+suffix and an empty alternative. [Frame composition](../../pagelayout/content/compose_test.go#L12)
+preserves the association and checks translated descendants against the
+frame. [Embedded paragraphs](../../pagelayout/content/compose_overflow_test.go#L46)
+keep their own text overflow permissions.
+
+All six acceptance cases pass without skips or overlays. Both paint passes
+after preparation closes give the expected pages, reading order, wrapper
+geometry and image positions. The [nested case](../../pagelayout/paint/custom_box_test.go#L148)
+also checks decoration order, manual placement offsets, missing callbacks
+and the location and cause of image failures.
+
+The [bookshop example](../internal/integration/paint_custom_document_test.go)
+passes the entire document to the paginator. After preparation closes, two
+`Shipout` passes through `WalkPage` must reproduce the same chart, surrounding
+text and SVG bytes. Run the test from `tyse-api` to compare with the saved
+[proof](../compose/testdata/proof/README.md#custom-box-in-document-flow).
+
+```sh
+go test ./internal/integration -run '^TestCustomDocumentProof$' -count=1 -v
+```

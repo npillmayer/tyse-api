@@ -14,10 +14,8 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 	paintty "github.com/npillmayer/pagelayout/paint/typography"
 	prep "github.com/npillmayer/pagelayout/preparation/typography"
-	"github.com/npillmayer/typography/glyphing"
 	glyphot "github.com/npillmayer/typography/glyphing/adapter/opentype"
 	"github.com/npillmayer/typography/render"
-	renderot "github.com/npillmayer/typography/render/adapter/opentype"
 	typestyle "github.com/npillmayer/typography/style"
 	"github.com/npillmayer/tyse-api/compose"
 	domdimen "github.com/npillmayer/w3c-dom/dimen"
@@ -27,7 +25,6 @@ import (
 const (
 	groupHTML   = `<body style="font-size:20px;hyphens:none;color:#183146">The  <b>evening train</b> left <span style="color:#08766d">Zürich</span> in the last sun<span style="color:#bc5219">light</span> of the day.</body>`
 	groupText   = "The evening train left Zürich in the last sunlight of the day."
-	gentiumBold = "716c4a16887550b13f40b408df5dad6c410c72a00867c5fe802a9ed483e3fb8d"
 	wideWidth   = 404
 	narrowWidth = 224
 )
@@ -241,12 +238,7 @@ func compareGroupBoxes(t *testing.T, boxes [3]layout.Box, authored content.Group
 
 func TestPrepareGroupRetainedProof(t *testing.T) {
 	authored := authoredGroup(t)
-	regular := boxTestFace(t, "../../../opentype/testdata/fonts/GentiumPlus-R.ttf", gentiumRegular)
-	bold := boxTestFace(t, "../../../tytui/demo/testdata/tables/fonts/GentiumPlus-Bold.ttf", gentiumBold)
-	backend, calls := selectedBoxPreparation(t, glyphing.SelectedFonts{
-		Default: regular.Resource.ID(), Size: 15 * dimen.BP, Faces: []glyphing.FaceEntry{regular, bold},
-		Rules: []glyphing.SelectedRule{{Weight: 700, ResourceID: bold.Resource.ID()}},
-	})
+	backend, calls := gentiumPreparation(t)
 	doc, err := content.Load(strings.NewReader(groupHTML), content.LoadOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -371,32 +363,15 @@ func groupCaptions(t *testing.T, s *compose.LayoutService, style textstyle.Style
 
 func drawGroupProof(t *testing.T, rows []groupProofRow, labels []layout.Placement) string {
 	t.Helper()
-	outliner := renderot.New()
-	var defs, body strings.Builder
-	seen := map[string]bool{}
-	// Each glyph gets one definition per face. The placements are compared
-	// before column translation, including font, glyph ID, scale and color.
+	outlines := newSVGGlyphs()
+	var body strings.Builder
+	// Compare placements before column translation, including font, glyph ID,
+	// scale and color.
 	draw := func(box layout.Box) string {
 		t.Helper()
 		var out strings.Builder
-		err := paintty.WalkBox(t.Context(), box, 0, 0, outliner, quiet(), func(r *render.FragmentResult, span render.IndexRange, x, y float64) error {
-			for j := span.Start; j < span.End; j++ {
-				g, _ := r.Glyph(j)
-				f, _ := r.Font(g.Font)
-				face := f.Instance.Face().(*glyphot.Face)
-				id := fmt.Sprintf("g%s-%d", face.Resource().SHA256()[:8], g.GlyphID)
-				if !seen[id] {
-					outline, err := outliner.Outline(face, g.GlyphID)
-					if err != nil {
-						return err
-					}
-					fmt.Fprintf(&defs, `<path id="%s" d="%s"/>`+"\n", id, outline.Path)
-					seen[id] = true
-				}
-				fmt.Fprintf(&out, `<use xlink:href="#%s" transform="translate(%g %g) scale(%g)" fill="%s"/>`+"\n",
-					id, x+g.X, y+g.Y, f.UnitsToBP, svgColor(g.Color))
-			}
-			return nil
+		err := paintty.WalkBox(t.Context(), box, 0, 0, outlines.backend, quiet(), func(r *render.FragmentResult, span render.IndexRange, x, y float64) error {
+			return outlines.write(&out, r, span, x, y)
 		})
 		if err != nil || out.Len() == 0 {
 			t.Fatal("empty or failed glyph replay", err)
@@ -427,7 +402,7 @@ func drawGroupProof(t *testing.T, rows []groupProofRow, labels []layout.Placemen
 	return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="2380" height="780" viewBox="0 0 1190 390">
 <title>HTML, supplied GroupInput and authored styled.Text at two widths with a changed-width continuation</title>
 <defs>
-` + defs.String() + `</defs>
+` + outlines.defs.String() + `</defs>
 <rect width="1190" height="390" fill="white"/>
 <path d="M26 54 H1164" stroke="#08766d" stroke-width="2"/>
 <path d="M26 143 H1164 M26 254 H1164 M480 65 V368 M830 65 V368" stroke="#cddbdc"/>

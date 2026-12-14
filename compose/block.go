@@ -43,22 +43,29 @@ func NewBoxContent(box Box, options BlockOptions) (Content, error) {
 // capability. Its returned allocation must equal that width; overflow is retained
 // for fit validation. Cuts require an explicit fragmentation declaration on the returned Box.
 func NewContainerContent(container Container, options BlockOptions) (Content, error) {
-	if !container.Valid() {
-		return Content{}, layout.ErrInvalidCapability
-	}
-	var children []layout.BoxSourceRef
-	for _, c := range container.data.items {
-		ref := c.data.root.SourceIdentity()
-		if c.data.block.Valid() {
-			ref = c.data.block.SourceIdentity()
-		}
-		children = append(children, ref)
-	}
-	b, err := layout.FormattedBlock(container.Capability(), children...)
+	b, err := container.FormattedBlock()
 	if err != nil {
 		return Content{}, err
 	}
 	return blockContent(b, container.data.items, options)
+}
+
+// FormattedBlock declares the container's interior for a CSS wrapper, including
+// one supplied by content.LoadOptions.ResolveContainer. It copies the ordered
+// child identities without invoking or retaining the formatter or its services.
+func (c Container) FormattedBlock() (layout.CustomBlock, error) {
+	if !c.Valid() {
+		return layout.CustomBlock{}, layout.ErrInvalidCapability
+	}
+	children := make([]layout.BoxSourceRef, len(c.data.items))
+	for i, item := range c.data.items {
+		if item.data.block.Valid() {
+			children[i] = item.data.block.SourceIdentity()
+		} else {
+			children[i] = item.data.root.SourceIdentity()
+		}
+	}
+	return layout.FormattedBlock(c.Capability(), children...)
 }
 
 // FlowBlock bridges a complete custom Content scope to the engine-owned payload.

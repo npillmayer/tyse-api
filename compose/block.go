@@ -50,8 +50,8 @@ func NewContainerContent(container Container, options BlockOptions) (Content, er
 	return blockContent(b, container.data.items, options)
 }
 
-// FormattedBlock declares the container's interior for a CSS wrapper, including
-// one supplied by content.LoadOptions.ResolveContainer. It copies the ordered
+// FormattedBlock declares the container's interior for a CSS wrapper.
+// For document hosts use DocumentBlock. FormattedBlock copies the ordered
 // child identities without invoking or retaining the formatter or its services.
 func (c Container) FormattedBlock() (layout.CustomBlock, error) {
 	if !c.Valid() {
@@ -155,4 +155,25 @@ func selectBlock(ctx context.Context, c Content, q FillRequest, complete bool, e
 		out.data.box = s.Box()
 	}
 	return out, nil
+}
+
+// DocumentBlock declares whole generated paragraphs for content.LoadOptions.ResolveContainer.
+// The declaration retains neither preparation sessions nor the formatter.
+func (c Container) DocumentBlock() (content.ContainerDeclaration, error) {
+	if !c.Valid() {
+		return content.ContainerDeclaration{}, layout.ErrInvalidCapability
+	}
+	inputs := make([]content.PreparedInput, len(c.data.items))
+	for i, item := range c.data.items {
+		d := item.data
+		if d.block.Valid() {
+			return content.ContainerDeclaration{}, layout.ErrUnsupportedCapability
+		}
+		input, err := content.NewPreparedInput(&d.prepared, d.root, d.continuation)
+		if err != nil {
+			return content.ContainerDeclaration{}, err
+		}
+		inputs[i] = input
+	}
+	return content.NewContainerDeclaration(c.Capability(), inputs...)
 }

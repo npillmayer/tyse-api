@@ -33,6 +33,9 @@ func TestContainerFormattedBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := c.DocumentBlock(); !errors.Is(err, layout.ErrUnsupportedCapability) {
+		t.Fatalf("document accepted fixed input: %v", err)
+	}
 	clear(items)
 	want := []layout.BoxSourceRef{block.SourceIdentity(), f.doc.Residual().Root.SourceIdentity()}
 	b, err := c.FormattedBlock()
@@ -55,7 +58,7 @@ func TestContainerFormattedBlock(t *testing.T) {
 	}
 }
 
-func TestContainerFormattedBlockInDocument(t *testing.T) {
+func TestContainerDocumentBlockFit(t *testing.T) {
 	backend := &cellBackend{}
 	service, err := compose.NewTextService(backend, backend)
 	if err != nil {
@@ -76,14 +79,14 @@ func TestContainerFormattedBlockInDocument(t *testing.T) {
 	}
 	const story = `<body><p>A</p><div data-tyse-box="backup"></div><p>B</p></body>`
 	doc, err := content.Load(strings.NewReader(story), content.LoadOptions{
-		ResolveContainer: func(src content.SourceInfo) (layout.CustomBlock, bool, error) {
+		ResolveContainer: func(src content.SourceInfo) (content.ContainerDeclaration, bool, error) {
 			for _, attr := range src.Attributes {
 				if attr.Key == "data-tyse-box" && attr.Val == "backup" {
-					block, err := warning.FormattedBlock()
+					block, err := warning.DocumentBlock()
 					return block, true, err
 				}
 			}
-			return layout.CustomBlock{}, false, nil
+			return content.ContainerDeclaration{}, false, nil
 		},
 	})
 	if err != nil {
@@ -91,6 +94,66 @@ func TestContainerFormattedBlockInDocument(t *testing.T) {
 	}
 	if len(doc.Branches("main")) != 1 || len(doc.Groups(doc.Residual().Tree)) != 2 {
 		t.Fatal("expected one main branch and only the two surrounding HTML paragraphs")
+	}
+	p, session, err := content.Prepare(doc, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	fitter, err := content.NewFitter(p, session, doc.Residual().Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var measured, formatted int
+	callback := hookFormatter{
+		measure: func(r compose.MeasureRequest) (layout.IntrinsicWidths, error) {
+			measured++
+			if r.Width != 214 {
+				t.Fatal(r.Width)
+			}
+			var widths layout.IntrinsicWidths
+			for _, item := range r.Items {
+				child, err := r.Services.Intrinsic(item, compose.IntrinsicRequest{Width: r.Width})
+				if err != nil {
+					return layout.IntrinsicWidths{}, err
+				}
+				widths.MinContent = max(widths.MinContent, child.MinContent)
+				widths.MaxContent = max(widths.MaxContent, child.MaxContent)
+			}
+			return widths, nil
+		},
+		compose: func(r compose.ComposeRequest) (compose.Box, error) {
+			formatted++
+			gap, err := compose.VSpace(4)
+			if err != nil {
+				return compose.Box{}, err
+			}
+			heading, err := r.Services.Layout(r.Items[0], compose.LayoutRequest{Width: r.ContentWidth})
+			if err != nil {
+				return compose.Box{}, err
+			}
+			body, err := r.Services.Layout(r.Items[1], compose.LayoutRequest{Width: r.ContentWidth})
+			if err != nil {
+				return compose.Box{}, err
+			}
+			return compose.VBox(heading, gap, body)
+		},
+	}
+	execution, err := compose.NewExecution(compose.ExecutionConfig{Services: []*compose.LayoutService{service}, Formatters: []compose.FormatterBinding{{Container: warning, Callback: callback}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer execution.Close()
+	widths, err := fitter.MeasureIntrinsic(t.Context(), p, session, content.IntrinsicRequest{Width: 214, Containers: execution}, backend)
+	if err != nil || measured != 1 || formatted != 0 || backend.calls != 0 || widths != (layout.IntrinsicWidths{MinContent: 10, MaxContent: 100}) {
+		t.Fatal(widths, measured, formatted, backend.calls, err)
+	}
+	for _, width := range []float32{200, 120} {
+		formatted = 0
+		choices, err := content.Fit(t.Context(), p, session, fitter, content.FitRequest{Width: width, Complete: true, Containers: execution}, backend)
+		if err != nil || formatted == 0 || len(choices) != 1 || !choices[0].Complete() {
+			t.Fatal(width, formatted, choices, err)
+		}
 	}
 }
 

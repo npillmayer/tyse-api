@@ -72,25 +72,27 @@ either engine.
 
 ## Proposed Go boundary
 
-The declaration and loader binding are implemented. The execution fields
-on fitting and pagination requests remain proposals.
+Loading, direct fitting, intrinsic measurement and ordinary page search
+now support responsive document hosts.
 
 ```go
 // tyse-api/compose
 func (c Container) FormattedBlock() (layout.CustomBlock, error)
+func (c Container) DocumentBlock() (content.ContainerDeclaration, error)
 
 // pagelayout/content.LoadOptions, alongside the existing ResolveBox
-ResolveContainer func(SourceInfo) (layout.CustomBlock, bool, error)
+ResolveContainer func(SourceInfo) (ContainerDeclaration, bool, error)
 
-// pagelayout/content.FitRequest and pagelayout.PaginationConfig
+// content.FitRequest, content.IntrinsicRequest and pagelayout.PaginationConfig
 Containers layout.ContainerExecutor
 ```
 
-**Declaration.** Factor the ordered child-reference extraction out of
-[`NewContainerContent`](../compose/block.go). Both entry points should use
-the same `layout.FormattedBlock` constructor. A declaration contains an
-opaque capability and copied source references. It carries no callback,
-text service, preparation handle, CSS wrapper or page geometry.
+**Declaration.** Standalone entries use `FormattedBlock`. For a document
+host, [`DocumentBlock`](../compose/block.go) passes prepared inputs to
+[`NewContainerDeclaration`](../../pagelayout/content/container.go).
+Both paths build a CSS `layout.FormattedBlock`. The document declaration
+also records each generated paragraph's owner identity and processed byte
+length. It retains no preparation, formatter or service.
 
 **Resolution.** Keep `ResolveBox` source-compatible. In the existing main
 tree walk, offer each element to the fixed resolver first. On a decline
@@ -178,8 +180,8 @@ alone in the narrow frame gives `NoFit`.
 
 A temporary Go overlay replaced the fixed binding with a formatted
 declaration at the loader boundary. Both frame widths reached composition
-and failed with `unsupported extension capability`. The document fitter
-does not yet supply a container executor. Keep the fixed controls when
+and failed with `unsupported extension capability`. At that stage the document fitter
+did not supply a container executor. Keep the fixed controls when
 adding the live document cases in steps 4–6.
 
 ### 2. Declare and bind a responsive host
@@ -201,17 +203,17 @@ The [conversion tests](../compose/block_test.go) check declarations without
 an executor. The [loader tests](../../pagelayout/content/resolve_container_test.go)
 check mixed bindings, copied facts and per-load capability uniqueness.
 Two hosts may use capabilities with the same name but different identities.
-Child-source reservations remain part of step 3.
+Step 3 adds child-source reservations.
 
 ### 3. Protect source ownership during speculative trials
 
-- [ ] Define the first supported inputs as complete, independently prepared
+- [x] Define the first supported inputs as complete, independently prepared
   generated paragraphs with distinct source identities. Reserve each
   declaration's capability and child identities per host during loading.
   Reject shared children across hosts and conflicts with existing fixed
   claims in either source order. Keep the existing fixed-to-fixed rule for
   disjoint ranges. Defer partial or shared responsive inputs.
-- [ ] Verify which identities a generated paragraph exposes on its finished
+- [x] Verify which identities a generated paragraph exposes on its finished
   attachment using [`finished_box.go`](../../pagelayout/content/finished_box.go).
   Match declared paragraph identities against actual consumption, accounting
   for associated owner edges. Require complete, exactly-once coverage.
@@ -220,53 +222,81 @@ Child-source reservations remain part of step 3.
   cannot prove completeness, carry the minimum immutable coverage facts in
   the content declaration before enabling this path. Never infer ownership
   from coordinates, names or counts alone.
-- [ ] Keep `compose.Execution`'s existing issued-result validation. Validate
+- [x] Keep `compose.Execution`'s existing issued-result validation. Validate
   the neutral boundary independently with a deliberately faulty executor.
   Scope output checks to each result. Trying the same logical warning at
   two widths is legal and does not consume either input.
 
+The [coverage tests](../../pagelayout/content/resolve_container_test.go)
+exercise the neutral executor directly. A whole paragraph contributes a
+range and completion (completion alone suffices for empty text). Fitting
+the owner also contributes its opening and closing edges. Each trial
+checks the original group and owner, zero start, final byte offset and
+completion together. Two partial selections cannot substitute for a whole
+paragraph. Run `go test ./content -run 'TestResolveContainer|TestContainer'`
+in `pagelayout`. Step 4 will call this check from the document fitter.
+
 ### 4. Connect the document fitter
 
-- [ ] In [`content/fit.go`](../../pagelayout/content/fit.go), implement
+- [x] In [`content/fit.go`](../../pagelayout/content/fit.go), implement
   `layout.ContainerExecutor` on the fitting relay or a small companion.
   Set `StructuralFitOptions.Containers` for both fresh and resumed fitters.
   Bind the borrowed executor during `Fit` and clear it on every exit,
   following the paragraph relay. Keep execution out of continuation data.
-- [ ] Forward the supplied context and containing width for intrinsic
+- [x] Forward the supplied context and containing width for intrinsic
   measurement. The warning's minimum and maximum widths are the respective
   maxima of the two child measurements. The vertical gap adds no width.
   Use `compose.IntrinsicFormatter` when measurement is requested. Never
   fabricate zero measurements or perform layout as a fallback.
-- [ ] Forward the CSS-resolved content width for composition. Require a
+- [x] Forward the CSS-resolved content width for composition. Require a
   valid box with that exact allocation width. Reject declared cuts before
   [split enumeration](../../css-box-layout/layout/fit_custom.go), even when
   the whole box would fit. Validate coverage from step 3. Keep descendant
   overflow and final frame containment checks in their existing layers.
-- [ ] Distinguish invalid output or missing execution from ordinary lack
+- [x] Distinguish invalid output or missing execution from ordinary lack
   of space. Preserve causes and capability context. On error return no
   candidate set, even after an earlier prefix was found. Test retry from
   the untouched input and the complete-mode finite fitter.
 
+The [document fitter tests](../../pagelayout/paint/responsive_box_test.go)
+exercise exact fits, one-pixel misses, complete mode and retries from the
+checkpoint after A. Run `go test ./paint -run TestResponsiveWarning` in
+`pagelayout`. The [Go API test](../compose/block_test.go) uses a separate
+text service and a single execution for both widths. Run
+`go test ./compose -run TestContainerDocumentBlockFit` in `tyse-api`.
+
 ### 5. Integrate with page search and continuation
 
-- [ ] Borrow `PaginationConfig.Containers` on [`Pagination`](../../pagelayout/state.go).
+- [x] Borrow `PaginationConfig.Containers` on [`Pagination`](../../pagelayout/state.go).
   Pass it through [ordinary frame trials](../../pagelayout/page_arrangements.go)
   with an attempt-local adapter. Charge measurement and composition against
   the page work budget as for [paragraph calls](../../pagelayout/page.go).
   Preserve outer cancellation and nested execution limits. A callback may
   run repeatedly at the same width. Require deterministic, repeatable output.
-- [ ] Audit [empty-span advancement](../../pagelayout/empty.go) and
+- [x] Audit [empty-span advancement](../../pagelayout/empty.go) and
   [content-height templates](../../pagelayout/page_constraints.go).
   Certified empty spans must not execute a formatter. A custom-only span
   must reach fitting. Keep the existing restricted dynamic template profile.
-- [ ] Exercise `PageAttempt` for both template IDs from the same initial
+- [x] Exercise `PageAttempt` for both template IDs from the same initial
   state, in both orders. Then run `Paginate` with both eligible. Verify
   the losing trial has no effect on the winner. Test changed-width deferral,
   exact fits, impossible fits, cancellation, work exhaustion, closed and
   wrong bindings, and an error after an earlier successful trial.
-- [ ] Keep ordinary scoring, branch ownership, spans and exact checkpoints.
+- [x] Keep ordinary scoring, branch ownership, spans and exact checkpoints.
   Do not cache by capability alone or depend on a particular invocation
   count during search. Start without a new cache.
+
+The [search tests](../../pagelayout/paint/responsive_search_test.go)
+check template competition in both orders. After A the retained position
+is immediately before the custom host. Resuming at 214 × 60 or 134 × 80
+fits the whole warning and B exactly. An impossible warning yields
+`SearchInfeasible` with no selected pages. The empty-span fixture puts
+forced breaks on ordinary sections, as required by the existing span planner.
+
+Run `go test ./paint -run TestResponsiveWarning` and
+`go test . -run 'TestPageContainers|TestContentHeightRejectsResponsiveHost'`
+in `pagelayout`. Run `go test ./compose -run TestDocumentPaginationBindings`
+in `tyse-api` for closed, incorrectly bound and work-limited executions.
 
 ### 6. Verify selection, delivery and replay
 

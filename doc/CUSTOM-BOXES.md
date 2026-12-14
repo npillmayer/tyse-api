@@ -3,9 +3,9 @@
 **Design proposal · 14 December 2026.** A TySE extension should be able to
 place a box between two paragraphs and let the ordinary paginator decide
 which page it belongs on. The CSS fitter already understands that arrangement.
-Two connections are missing in `pagelayout`. A client needs a way to associate
-an interior with a source element, and the painter needs to receive the
-interior selected during fitting.
+The [source resolver](../../pagelayout/content/load.go) now binds fixed
+interiors to source elements. Empty-span detection and delivery of the
+selected interior to the painter remain open.
 
 ## One document, one reading order
 
@@ -46,7 +46,7 @@ questions about who chooses the next rectangle and what remains to be laid out.
 
 | Question | Document pagination | [BlockFlow](../flow/README.md) |
 | --- | --- | --- |
-| What is queued? | [Branch roots](../../pagelayout/content/normalize.go#L114) of type `content.Box`. The main channel normally has one residual root. | Individually admitted `content.Block` entries in reading order. |
+| What is queued? | [Branch roots](../../pagelayout/content/normalize.go#L119) of type `content.Box`. The main channel normally has one residual root. | Individually admitted `content.Block` entries in reading order. |
 | Who supplies the next rectangle? | The paginator tries frames from eligible page templates. | The client supplies each rectangle and chooses a trial. |
 | How does fitting resume? | [Page state](../../pagelayout/state.go#L145) retains an exact continuation inside a tree, together with span and anchor state. | `Accept` returns the remaining queue for the tried version, with any partial entry at the front. |
 | What can be painted? | A selected page with frozen frame fragments via `WalkPage`. | A finished `layout.Box` at a caller-supplied origin via `WalkBox`. |
@@ -98,13 +98,15 @@ containers, markers and paragraph results but omits the fitter's
 
 Deliver source binding and painting together. Start with one indivisible,
 fixed interior on an otherwise empty, static block in the main flow.
+The [implementation plan](CUSTOM-BOXES-PLAN.md) tracks the work and the
+six acceptance cases.
 
-1. **Bind the source element.** TySE interprets the author's convention and
-   obtains a finished box, for example through [compose](../compose/README.md).
-   Give `pagelayout/content` a neutral Go mechanism for associating the
-   interior with that occurrence before normalization. Keep the source
-   identity and computed outer style. Reject incompatible elements and
-   conflicting source claims. Leave ordinary HTML loading unchanged.
+1. **Bind the source element.** The host interprets the author's convention
+   in `content.LoadOptions.ResolveBox` and supplies a finished box, for
+   example through [compose](../compose/README.md). The loader checks the
+   host and interior, preserves the source and computed outer style, and
+   rejects conflicting source claims. A nil callback or declined binding
+   preserves ordinary loading.
 2. **Fit in the document tree.** Set `RenderNode.Custom` on the chosen leaf
    and use the existing [frame trials](../../pagelayout/page_arrangements.go#L99).
    Preserve the paginator's comparison of alternative breaks. Check that

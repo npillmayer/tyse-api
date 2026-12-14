@@ -38,7 +38,7 @@ or a drawing target without importing either TySE module.
 | Measure a paragraph, compose a custom row or try a prefix | [`tyse-api/compose`](../compose/README.md) | `layout` checks geometry and exact cuts, `content` checks source associations, the facade checks callback scope and issued results |
 | Fill a separate FIFO of custom blocks | [`tyse-api/flow`](../flow/README.md) | The flow accepts a selection only against its original version |
 | Supply template constraints or filter templates | Existing `template.ConstraintLoader` and `pagelayout.TemplateEligibility` | Template loader and paginator respectively |
-| Insert a custom box between paragraphs | Proposed [binding to a source element](CUSTOM-BOXES.md) in `pagelayout/content` | CSS fits the wrapper, the paginator selects the page and the painter visits the chosen interior |
+| Insert a fixed custom box between paragraphs | [`content.LoadOptions.ResolveBox`](../../pagelayout/content/load.go) binds the interior to its source element | CSS fits the wrapper. [Delivery of its interior](CUSTOM-BOXES-PLAN.md) is still pending. |
 | Recolor text or suppress backgrounds | Existing `print.Transform` and `print.Rewrite` | `print` constructs a new logical page, the target checks renderability |
 | Export to another device | Implement `print.Target` | The destination validates each batch and owns device resources |
 | Enable these policies for a publication | Job configuration in `tyse` | The typesetter owns ordering, resource lifetime, failure handling and publication |
@@ -191,7 +191,7 @@ The [document state](../../pagelayout/state.go#L145) instead holds a bank of
 compose fragments and determine which anchors survived.
 [Selected frames](../../pagelayout/page.go#L28) carry `content.FitFragment` values.
 **Accepting a `BlockFlow` selection cannot advance a document register.**
-For a box between paragraphs, the proposed integration keeps both paragraphs
+For a box between paragraphs, the loader keeps both paragraphs
 and the custom wrapper in one tree. [The mixed-content experiments](CUSTOM-BOXES.md#what-the-experiments-showed)
 show that the paginator already accounts for a fixed interior's height when
 supplied during projection. Its contents still need to reach page painting.
@@ -307,7 +307,5 @@ end-to-end TySE build.
 
 - Would moving the packing helpers out of the public CSS namespace improve usability
   enough to warrant another package?
-- How should a host associate a finished interior with one source occurrence
-  during loading while keeping the HTML convention local to the application?
 - What publication-wide behavior would justify `tyse-api/output` beyond direct use
   of `print.Transform` and `print.Target`?

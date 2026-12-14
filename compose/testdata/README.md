@@ -60,5 +60,9 @@ BOX-EXT-06 runtime evidence lives in [block_flow_test.go](../../flow/block_flow_
 180 and 260 CSS pixels, after prior flow, with outer padding and borders. The test
 rejects a short receiver, retries successfully, accepts the exact suffix, closes
 all execution, then paints twice with sealed service counters. Regenerate only
-intentionally using `TYSE_API_CUSTOM_FLOW_PROOF` on that test. This proof does not
-enable custom fragmentation, HTML images/tables or broader source-page search.
+intentionally using `TYSE_API_CUSTOM_FLOW_PROOF` on that test.
+
+For a fixed box in an HTML document, see the [bookshop proof](proof/README.md#custom-box-in-document-flow).
+The [integration test](../../internal/integration/paint_custom_document_test.go)
+loads the chart and its surrounding paragraphs as one main branch. The
+paginator chooses the frame and `WalkPage` delivers the complete page.

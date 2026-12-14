@@ -21,8 +21,13 @@
 // [Selection.Progress] before placing the box. Resume [Selection.Rest] with
 // the same service, optionally at another width.
 //
-// Use [Compose], [HBox] and [VBox] to assemble finished boxes. [NewExecution]
-// binds producers, formatters and fragmenters for one run. [NewBoxContent],
+// Use [Compose], [HBox] and [VBox] to assemble finished boxes. To place an
+// indivisible result between HTML paragraphs, return it from ResolveBox on
+// pagelayout/content.LoadOptions for an empty static block in the main flow.
+// The document paginator places the wrapper and its finished interior.
+//
+// For caller-supplied regions, [NewExecution] binds producers, formatters
+// and fragmenters for one run. [NewBoxContent],
 // [NewContainerContent] and [NewTableContent] admit custom flow entries.
 // [Content.FlowBlock] exports an entry for github.com/npillmayer/tyse-api/flow.
 //

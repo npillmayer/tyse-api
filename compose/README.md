@@ -3,7 +3,8 @@
 Use `compose` to measure, lay out and fill prepared paragraphs or blocks.
 A `Selection` pairs the finished `Box` with the exact remaining `Content`.
 Start with a [prepared document](#host-setup), a [string](#prepare-supplied-text)
-or a [mixed-style paragraph](#prepare-an-existing-paragraph).
+or a [mixed-style paragraph](#prepare-an-existing-paragraph). To place a
+finished result between paragraphs, [bind it to an HTML element](#place-a-box-in-a-document).
 
 ```go
 import "github.com/npillmayer/tyse-api/compose"
@@ -339,10 +340,50 @@ source and placement path. Disjoint exact prefixes/suffixes and independently
 loaded documents can compose. Ordinary spacers have no source claim and can be
 reused.
 
-Use [`WalkBox`](../../pagelayout/paint/typography/README.md#finished-box-assemblies)
-after service closure. For images, pass an explicitly sized, decoded resource
+For standalone output use [`WalkBox`](../../pagelayout/paint/typography/README.md#finished-box-assemblies)
+after service closure. For images, pass an explicitly sized resource
 to `content.NewImageBox` and keep it available through painting.
 See the [text and image example](testdata/proof/box-composition.svg).
+
+## Place a box in a document
+
+Suppose your Markdown extension emits `<div data-tyse-box="panel"></div>`
+between two paragraphs. Pass the finished `panel` from the preceding
+example to this helper. `compose.Box` is an alias for `layout.Box`.
+
+```go
+func loadPanel(reader io.Reader, panel compose.Box) (*content.Document, error) {
+    return content.Load(reader, content.LoadOptions{
+        ResolveBox: func(src content.SourceInfo) (compose.Box, bool, error) {
+            for _, attr := range src.Attributes {
+                if attr.Key == "data-tyse-box" && attr.Val == "panel" {
+                    return panel, true, nil
+                }
+            }
+            return compose.Box{}, false, nil
+        },
+    })
+}
+```
+
+The [loader](../../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs)
+keeps the element's outer style. Keep the tags adjacent. Even whitespace
+between them creates a child.
+Choose a fixed size that fits the intended frame after CSS edges. The
+resolver runs before the receiving width is known. Each binding needs
+disjoint source claims, so construct a fresh image box for each occurrence.
+
+[Paginate the returned document](../../pagelayout/README.md#paginate-and-deliver-a-document)
+as usual. The paginator can break before or after
+the panel. `WalkPage` enters the interior once at the wrapper's content
+origin. The [bookshop example](../internal/integration/paint_custom_document_test.go)
+also shows how to prepare labels from `src.TextStyle` during loading, close
+their service and [draw the chart](testdata/proof/custom-document.svg)
+using glyph and image callbacks.
+
+The document binding accepts a finished box without declared cuts.
+For a responsive formatter or a split across regions you supply, see
+[custom block flow](#custom-block-flow).
 
 ## Fill and carry exact remainders
 
@@ -469,6 +510,9 @@ cause through `Unwrap`. Use `errors.Is` for extension validation/lifecycle error
 provisional best, advance no input and leave earlier selections reusable.
 
 ## Custom block flow
+
+Use these entries for caller-supplied rectangles. For an HTML position,
+[return the finished box directly](#place-a-box-in-a-document).
 
 `NewBoxContent` admits a finished Box at its fixed size. `NewContainerContent`
 admits a responsive formatter and preserves its ordered logical input scopes.

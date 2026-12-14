@@ -1,13 +1,13 @@
 # Custom boxes in document pagination
 
-**Design proposal · 14 December 2026.** A TySE extension should be able to
-place a box between two paragraphs and let the ordinary paginator decide
-which page it belongs on. The CSS fitter already understands that arrangement.
-The [source resolver](../../pagelayout/content/load.go) now binds fixed
-interiors to source elements. The paginator fits a custom box even when it
-is the only content in the document. Each selected wrapper exposes its
-[frozen interior](../../pagelayout/content/selected.go#L79). `WalkPage`
-paints it in reading order at the wrapper's content origin.
+Use [`content.LoadOptions.ResolveBox`](../../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs)
+to place a finished, indivisible box between HTML paragraphs. The application
+chooses the element and supplies the contents. CSS sizes and decorates the
+wrapper. The ordinary paginator decides which frame receives it.
+
+The [runnable loader example](../../pagelayout/content/resolve_box_example_test.go)
+shows the binding on its own. The [composition guide](../compose/README.md#place-a-box-in-a-document)
+shows how to supply an existing panel.
 
 ## One document, one reading order
 
@@ -37,11 +37,11 @@ main register
 ```
 
 The [CSS wrapper](../../css-box-layout/layout/custom.go) is a static block
-with no ordinary CSS children. CSS resolves its width, margins, border and
-padding. The extension supplies either a finished interior or a formatter
-that receives the resolved content width. The
-[structural fitter](../../css-box-layout/layout/fit_custom.go) accounts for
-the space used by preceding siblings and validates any declared cuts.
+with no ordinary CSS children. Its width, margins, border and padding can
+depend on the frame. The finished interior keeps the size supplied at load
+time. In the example the frame is 524 CSS pixels wide. After 24 px padding
+on each side, the chart occupies 476 px. A wider frame can leave spare
+space. A narrower frame can reject the placement.
 
 ## Where BlockFlow fits
 
@@ -61,77 +61,67 @@ builds a temporary CSS tree for those entries. Accepting a trial advances
 only that queue. It conveys no information about where a chart belongs
 between paragraphs A and B.
 
-The existing [panel example](../internal/integration/paint_block_flow_test.go)
-combines prepared HTML and generated text inside a custom box
-([rendered result](../compose/testdata/proof/custom-flow.svg)). To embed a
-panel in a document, the engine also needs to know where it belongs and
-which source material it represents. A paragraph used inside the panel
-must not be consumed twice. Keep `tyse-api/flow` available independently.
-An author inserting a chart should have no queue to manage.
-
-## What the experiments showed
-
-Temporary Go test overlays exercised the existing paginator with its
-[synthetic paragraph backend](../../pagelayout/page_test.go). Each paragraph
-contained one letter and occupied 10 CSS pixels. Margins were zero. For the
-custom case, the overlay set `RenderNode.Custom` on the empty `div` during
-[projection](../../pagelayout/content/project.go#L178). It wrapped
-`layout.EmptyBox(40, 20)` in `layout.FixedBlock` to stand in for the chart.
-Page search and register handling were unchanged.
-
-| Frame size | Interior | Page 1 | Page 2 |
-| --- | --- | --- | --- |
-| 100 × 30 or 100 × 40 px | Ordinary empty div | A, B (20 px) | — |
-| 100 × 30 px | Fixed box | A, box (30 px) | B |
-| 100 × 40 px | Fixed box | A, box, B (40 px) | — |
-
-The auto-width wrapper occupied 100 × 20 px at y = 10 px within the frame.
-This established placement and continuation for a fixed box in this fixture.
-The overlay bypassed the missing public binding.
-
-A second overlay used an image attachment as the interior and installed an
-image callback. Across both pages, [WalkPage](../../pagelayout/paint/paint.go#L148)
-visited the custom wrapper once and reported **zero images**.
-[WalkBox](../../pagelayout/paint/box.go#L22) reported the same image once
-when given the interior directly. At the time of the experiment, the fragment
-omitted the fitter's `CustomSelections()`. A correct page count alone would
-miss this failure.
-
-[freezeFragment](../../pagelayout/content/fit.go#L563) now retains the
-finished interior for each selected wrapper. Frame composition moves the
-wrapper and checks the interior at its new content origin. The wrapper's
-height already accounts for the interior, so the flow advances only once.
+The [panel example](../internal/integration/paint_block_flow_test.go)
+demonstrates a different use of the same box machinery. The caller supplies
+a width and a formatter combines prepared HTML with generated text in a
+[standalone region](../compose/testdata/proof/custom-flow.svg). To use such a
+panel between paragraphs, finish it at a chosen width first and return the
+resulting box from the resolver.
 
 ## First implementation · place and paint a fixed box
 
-The first implementation supports an indivisible, fixed interior on an
-otherwise empty, static block in the main flow.
-The [implementation plan](CUSTOM-BOXES-PLAN.md) tracks the work and the
-six acceptance cases.
+1. **Bind the source element.** After routing, the [loader](../../pagelayout/doc/CONTENT-LOADING.md#fixed-box-bindings)
+   visits participating main-tree elements in source order. The application
+   can match an attribute on the copied `content.SourceInfo` and return
+   `box, true, nil`. A nil resolver or `false` with no error preserves
+   ordinary loading. Any error stops loading and returns no document.
+2. **Fit in the document tree.** The loader sets `RenderNode.Custom` on
+   the chosen element before normalization. The [structural fitter](../../css-box-layout/layout/fit_custom.go)
+   accounts for preceding siblings and the wrapper's edges. [Frame trials](../../pagelayout/page_arrangements.go)
+   can select a shorter prefix and carry the chart to another frame.
+   [Empty-range detection](../../pagelayout/content/empty.go) requires
+   fitting even when the chart is the only content.
+3. **Retain the selected interior.** [Fragment construction](../../pagelayout/content/fit.go)
+   retains the fitter's `CustomSelections()` with the selected wrappers.
+   [`SelectedBox.Interior()`](../../pagelayout/content/selected.go) exposes
+   the finished box separately from `Children()`. Frame composition checks
+   its translated bounds. The wrapper already accounts for its height.
+4. **Paint in document order.** [`WalkPage`](../../pagelayout/paint/README.md#order-and-placement)
+   decorates the wrapper once, then visits the box at its content origin
+   between the surrounding paragraphs. Supply `Image` and `Marker` callbacks
+   when those resources occur. Keep borrowed fonts and images available
+   after preparation closes. A separate `WalkBox` call would duplicate output.
 
-1. **Bind the source element.** The host interprets the author's convention
-   in `content.LoadOptions.ResolveBox` and supplies a finished box, for
-   example through [compose](../compose/README.md). The loader checks the
-   host and interior, preserves the source and computed outer style, and
-   rejects conflicting source claims. A nil callback or declined binding
-   preserves ordinary loading.
-2. **Fit in the document tree.** Set `RenderNode.Custom` on the chosen leaf
-   and use the existing [frame trials](../../pagelayout/page_arrangements.go#L99).
-   Preserve the paginator's comparison of alternative breaks. Check that
-   [empty-range detection](../../pagelayout/content/empty.go) cannot skip a
-   custom interior merely because its host has no text or children.
-3. **Retain the selected interior.** Associate the selected finished box with
-   its wrapper in the frozen `content.FitFragment`. Retain the output needed
-   for painting without retaining a formatter or a live preparation session.
-4. **Paint in document order.** During page traversal, paint the wrapper's
-   decoration once and visit its interior at the resolved content origin.
-   Reuse finished-box traversal, accounting for the frame and wrapper offsets
-   exactly once. Preserve ordering relative to surrounding paragraphs.
+## What the tests establish
 
-The [end-to-end test](../../pagelayout/paint/custom_box_test.go) uses the
-public API, closes preparation and paints the selected pages twice. All six
-cases pass. In the padded case the wrapper stays at (13, 33) while the image
-appears once per pass at (17, 36), between paragraphs A and B.
+The original experiment placed the wrapper correctly but lost its interior
+before painting. That is why the [six acceptance cases](CUSTOM-BOXES-PLAN.md#acceptance-test)
+check the actual content callbacks on each page. With 10 px paragraphs and
+a 20 px chart, a 30 px frame takes the first paragraph and chart together.
+At 29 px the chart moves to page two and the final paragraph to page three.
+With padding, the wrapper stays at (13, 33) and the image appears at (17, 36).
+
+The [real-font test](../internal/integration/paint_custom_document_test.go)
+closes the chart label service before document preparation and the document
+session before delivery. Two deliveries reproduce the same [SVG](../compose/testdata/proof/custom-document.svg),
+including the label, bar and count for each month, without repeating layout.
+
+## Current limits
+
+- Use an empty, static block in normal main flow. Even a whitespace text
+  node, a hidden child or a routed child makes the host nonempty. The
+  [host rules](../../pagelayout/doc/CONTENT-LOADING.md#fixed-box-bindings)
+  exclude inline, atomic, table and visibly marked list ancestry.
+- Each binding needs a valid box with disjoint native source claims. Two
+  occurrences of one image box conflict. Two adjacent ranges of one
+  paragraph can coexist. Only supported attachments can cross this boundary.
+- The resolver receives no frame width or page context. Responsive
+  formatting and declared cuts belong to [explicit custom entries](../compose/README.md#custom-block-flow).
+  Templates with content-height receivers have a [narrower source profile](../../pagelayout/doc/FRAME-CONSTRAINTS.md#supported-scope)
+  that excludes these custom blocks.
+- An image box carries caller-supplied data and dimensions. HTML `img`
+  loading stays outside the source profile. The [docrender bindings](../../docrender/doc/PAINT.md#drawing-callbacks)
+  leave `Image` for the application to implement.
 
 ## Subsequent work
 

@@ -185,14 +185,15 @@ Keep source projection, preparation, continuations, detached output,
 or a zero-height completion. It depends only on content, layout and registers. It
 lives in `tyse-api/flow` and can be used independently of `tyse-api/compose`.
 
-The [document state](../../pagelayout/state.go#L145) instead holds a bank of
+The [document state](../../pagelayout/state.go#L145) holds a bank of
 `content.Box` entries with a source plan and continuation state.
 [Frame trials](../../pagelayout/page_arrangements.go#L99) fit prepared source,
 compose fragments and determine which anchors survived.
 [Selected frames](../../pagelayout/page.go#L28) carry `content.FitFragment` values.
 **Accepting a `BlockFlow` selection cannot advance a document register.**
-For a box between paragraphs, the loader keeps both paragraphs
-and the custom wrapper in one tree. The [acceptance cases](CUSTOM-BOXES-PLAN.md#acceptance-test)
+For a box between paragraphs, [`LoadOptions.ResolveBox`](../../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs)
+binds a finished, indivisible box to an empty main-flow block. Both paragraphs
+and the custom wrapper stay in one tree. The [acceptance cases](CUSTOM-BOXES-PLAN.md#acceptance-test)
 check page selection and painting of the fixed interior after preparation closes.
 
 Keep template loading and constraint validation in `pagelayout/template`. Keep
@@ -205,7 +206,7 @@ winning alternative.
 
 ### A possible page arrangement hook
 
-Consider [a row above the main text](../../pagelayout/doc/API.md#L418) anchored
+Consider [a row above the main text](../../pagelayout/doc/API.md#container-formatting-and-page-arrangements) anchored
 to a paragraph. The extension could distribute widths, format the row and propose
 space for it above the main frame. Shrinking that frame could push the very
 paragraph that triggered the row onto the next page.
@@ -245,7 +246,7 @@ change which inputs succeed.
 
 ### A useful test case for deciding ownership
 
-Consider [numbered pages](../../tyse/doc/MULTI-SOURCE-CONTENT.md#L150). These
+Consider [numbered pages](../../tyse/doc/MULTI-SOURCE-CONTENT.md#later-page-numbers-and-numbered-contents). These
 examples describe possible future features.
 
 - Recolor an already painted folio with a drawing transform if the operation is
@@ -293,9 +294,9 @@ end-to-end TySE build.
    tests. The [proof fixtures](../compose/testdata/proof/README.md) travel
    with the composition examples. Native preparation, failure and cleanup
    checks remain in the engine. Each module runs its own tests independently.
-3. **In progress.** [Fixed custom boxes](CUSTOM-BOXES.md) now reach page
-   painting, as the [bookshop proof](../compose/testdata/proof/custom-document.svg)
-   shows. The [documentation update](CUSTOM-BOXES-PLAN.md#checklist) remains.
+3. **Complete.** [Fixed custom boxes](CUSTOM-BOXES.md) participate in
+   ordinary page selection and painting. See the [verified contract](CUSTOM-BOXES-PLAN.md#checklist)
+   and [bookshop proof](../compose/testdata/proof/custom-document.svg).
    Keep `BlockFlow` as a convenience for callers managing their own regions.
 4. Extend document fitting to responsive interiors, then declared fragmentation.
    Consider a page arrangement hook only for a feature that needs it, such as

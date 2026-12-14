@@ -1,19 +1,25 @@
 # TySE Go extension API
 
-Use the Go packages in this module to try layouts in regions you supply.
+Use these Go packages to compose finished boxes for a document or to try
+layouts in regions you supply.
 The [TySE typesetter](../tyse/README.md) owns the command line and the job.
 
-| What you want to do | Package | Start here |
+| What you want to do | Entry point | Start here |
 | --- | --- | --- |
 | Prepare a label, measure a paragraph, compose a panel or format a table | [`compose`](compose/README.md) | [Layout examples](compose/example_test.go) and [callbacks](compose/hook_example_test.go) |
+| Insert a finished chart between HTML paragraphs | [`content.LoadOptions.ResolveBox`](../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs) | [Bookshop example](internal/integration/paint_custom_document_test.go) and [rendered page](compose/testdata/proof/custom-document.svg) |
 | Fill a region from a queue of custom blocks and decide whether to advance | [`flow`](flow/README.md) | [Try three blocks](flow/example_test.go) |
 | Paginate a styled HTML document with a template collection | [`pagelayout`](../pagelayout/README.md) | [Prepare the inputs](../pagelayout/README.md#prepare-the-inputs) |
 
-Use either package independently. To combine them, call
-`compose.Content.FlowBlock()` on an admitted custom entry and append the
-resulting `content.Block` to a register for `flow.NewBlockFlow`. A successful
-trial produces a finished box. The caller chooses whether to keep the result
-and resume with its remainder.
+**When the paginator chooses the frame**, return a finished, indivisible
+`compose.Box` from the resolver for an empty static block in the main text.
+CSS supplies the wrapper and `WalkPage` paints the interior in reading order.
+The [document guide](doc/CUSTOM-BOXES.md) follows the chart from HTML to SVG.
+
+**When you choose the region**, use `flow` independently or combine it with
+`compose`. Call `compose.Content.FlowBlock()` on an admitted custom entry and
+append the resulting `content.Block` to a register for `flow.NewBlockFlow`.
+You choose which trial to accept and when to resume with its remainder.
 
 See the [dependency diagram](../pagelayout/doc/API.md#current-package-dependencies)
 and [design notes](doc/API-REFACTORING.md) for the division of responsibilities.

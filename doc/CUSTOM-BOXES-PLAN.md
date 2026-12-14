@@ -1,8 +1,8 @@
 # Implementation plan for fixed custom boxes
 
 The [design note](CUSTOM-BOXES.md) explains how an extension can supply the
-interior of a block in ordinary document flow. This plan covers one fixed,
-indivisible interior on an empty static block in the main channel. The
+interior of a block in ordinary document flow. Each binding supplies one
+fixed, indivisible interior on an empty static block in the main channel. The
 paginator owns page selection throughout. No `BlockFlow` is required.
 
 ## Checklist
@@ -32,8 +32,10 @@ paginator owns page selection throughout. No `BlockFlow` is required.
 7. [x] Add a [real-font example](../internal/integration/paint_custom_document_test.go)
    and an [SVG proof](../compose/testdata/proof/custom-document.svg) of a
    bookshop sales chart between two ordinary HTML paragraphs.
-8. [ ] Update the package guides, design documents and examples to describe
-   the supported contract and remaining limits.
+8. [x] Update the [composition guide](../compose/README.md#place-a-box-in-a-document),
+   [loader example](../../pagelayout/content/resolve_box_example_test.go) and
+   [design documents](../../pagelayout/doc/API.md#fixed-boxes-in-document-flow)
+   to describe the supported contract and [remaining limits](CUSTOM-BOXES.md#current-limits).
 
 ## Acceptance test
 

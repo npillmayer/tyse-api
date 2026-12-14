@@ -30,8 +30,9 @@ rsvg-convert compose/testdata/proof/box-composition.svg -o /tmp/box-composition.
 Ordinary tests compare the retained proof without rewriting it. The SVG was
 rasterized and visually checked on 2026-12-11. Text, the elevated inline atomic,
 backgrounds/borders and the image remain positioned from native geometry; manual
-spacing is applied exactly once. The proof does not implement CSS flow embedding,
-page breaks, supplied-text preparation, hooks or repeated headers.
+spacing is applied exactly once. This example uses `WalkBox` for standalone
+output. The [bookshop proof](#custom-box-in-document-flow) uses `WalkPage`
+for a finished box embedded in HTML.
 
 ## Supplied-text proof
 
@@ -51,8 +52,8 @@ rsvg-convert compose/testdata/proof/supplied-text.svg -o /tmp/supplied-text.png
 
 Rasterized and visually checked on 2026-12-12: the CSS text/inline atomic stays
 inside its border; the image and green label align in the right-hand vertical
-assembly. The label is concrete text, not an evaluated placeholder. Page-context
-binding, hook execution and flow embedding remain later work.
+assembly. The label is literal text supplied before layout. Evaluating a
+page number from the selected page would require a separate binding.
 
 ## Supplied group proof
 

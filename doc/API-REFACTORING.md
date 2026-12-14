@@ -1,9 +1,10 @@
 # Refactoring the TySE extension API
 
-**Status · 13 December 2026.** The first migration step is complete.
+**Status · 14 December 2026.** The first migration step is complete.
 [`compose`](../compose/README.md) and [`flow`](../flow/README.md) now live in
-`tyse-api`. The rendering split and document placement hook remain proposals.
-The measurements below distinguish the original experiments from the current API.
+`tyse-api`. The next priority is to [place and paint a custom box in an
+ordinary document](CUSTOM-BOXES.md). The rendering split and a hook for
+alternative page arrangements remain separate proposals.
 
 The existing sibling module [`tyse`](../../tyse/README.md) is home to the
 typesetter. [`cmd/tyse`](../../tyse/cmd/tyse/main.go) starts the CLI and
@@ -37,7 +38,7 @@ or a drawing target without importing either TySE module.
 | Measure a paragraph, compose a custom row or try a prefix | [`tyse-api/compose`](../compose/README.md) | `layout` checks geometry and exact cuts, `content` checks source associations, the facade checks callback scope and issued results |
 | Fill a separate FIFO of custom blocks | [`tyse-api/flow`](../flow/README.md) | The flow accepts a selection only against its original version |
 | Supply template constraints or filter templates | Existing `template.ConstraintLoader` and `pagelayout.TemplateEligibility` | Template loader and paginator respectively |
-| Insert a custom item into a document flow | Requires an admission and placement contract for that case | Paginator owns source progress, competing placements and final selection |
+| Insert a custom box between paragraphs | Proposed [binding to a source element](CUSTOM-BOXES.md) in `pagelayout/content` | CSS fits the wrapper, the paginator selects the page and the painter visits the chosen interior |
 | Recolor text or suppress backgrounds | Existing `print.Transform` and `print.Rewrite` | `print` constructs a new logical page, the target checks renderability |
 | Export to another device | Implement `print.Target` | The destination validates each batch and owns device resources |
 | Enable these policies for a publication | Job configuration in `tyse` | The typesetter owns ordering, resource lifetime, failure handling and publication |
@@ -189,9 +190,11 @@ The [document state](../../pagelayout/state.go#L145) instead holds a bank of
 [Frame trials](../../pagelayout/page_arrangements.go#L99) fit prepared source,
 compose fragments and determine which anchors survived.
 [Selected frames](../../pagelayout/page.go#L28) carry `content.FitFragment` values.
-**Accepting a `BlockFlow` selection cannot advance a document register.** Moving
-the packages leaves open how the paginator should admit custom material into a
-document flow.
+**Accepting a `BlockFlow` selection cannot advance a document register.**
+For a box between paragraphs, the proposed integration keeps both paragraphs
+and the custom wrapper in one tree. [The mixed-content experiments](CUSTOM-BOXES.md#what-the-experiments-showed)
+show that the paginator already accounts for a fixed interior's height when
+supplied during projection. Its contents still need to reach page painting.
 
 Keep template loading and constraint validation in `pagelayout/template`. Keep
 competing arrangements, activation, deferral, scoring, search limits, successor
@@ -291,18 +294,20 @@ end-to-end TySE build.
    tests. The [proof fixtures](../compose/testdata/proof/README.md) travel
    with the composition examples. Native preparation, failure and cleanup
    checks remain in the engine. Each module runs its own tests independently.
-3. Separate the PDF binding and update direct application callers. This change can
-   proceed independently of the layout work.
-4. Choose a concrete document feature before adding a page hook. Determine whether
-   it generates prepared content, proposes a competing placement or edits final
-   drawing. Add the smallest missing contract to the engine that must validate its
-   result.
+3. **Next.** [Place and paint a fixed custom box](CUSTOM-BOXES.md) in the main
+   document flow. Keep `BlockFlow` as a convenience for callers managing their
+   own regions.
+4. Extend document fitting to responsive interiors, then declared fragmentation.
+   Consider a page arrangement hook only for a feature that needs it, such as
+   the anchored row above.
+5. Revisit the PDF binding and update direct application callers independently
+   of the layout work.
 
 ## Decisions still open
 
 - Would moving the packing helpers out of the public CSS namespace improve usability
   enough to warrant another package?
-- Which custom content should participate in document pagination first? The anchored
-  row above would exercise source ownership, refitting and deferral.
+- How should a host associate a finished interior with one source occurrence
+  during loading while keeping the HTML convention local to the application?
 - What publication-wide behavior would justify `tyse-api/output` beyond direct use
   of `print.Transform` and `print.Target`?

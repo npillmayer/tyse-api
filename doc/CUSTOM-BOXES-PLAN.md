@@ -16,8 +16,8 @@ paginator owns page selection throughout. No `BlockFlow` is required.
    source facts in main-tree order. It validates each binding before
    normalization and sets `RenderNode.Custom`, preserving source identity and
    CSS style. The acceptance test assigns the resolver directly.
-3. [ ] Make [EmptyRange](../../pagelayout/content/empty.go) account for custom
-   interiors. A document containing only the chart must produce a page.
+3. [x] Make [EmptyRange](../../pagelayout/content/empty.go) account for custom
+   interiors. A document containing only the chart produces one page.
 4. [ ] Retain the selected interior from `CustomSelections()` in the
    [frozen fragment](../../pagelayout/content/fit.go#L562). Associate it with
    the selected wrapper and preserve it through frame composition. Keep
@@ -65,7 +65,11 @@ The [loader tests](../../pagelayout/content/resolve_box_test.go) cover source
 order, copied metadata, CSS and routing, declined bindings, host and interior
 validation, and conflicting claims across two hosts.
 
-All six acceptance cases run after step 2. The unbound control passes.
-Four cases report the expected wrapper geometry but no image. The box-only
-case fails because the paginator classifies its span as empty. A temporary
-Go overlay supplying only the changes for steps 3–5 made all six cases pass.
+The [empty-range regression](../../pagelayout/content/empty_test.go) checks
+that a custom interior requires fitting while the adjacent empty spans can
+still be skipped. In `box_only`, the paginator selects one page with a
+100 × 20 px wrapper at (13, 23).
+
+All six cases now produce the expected page counts and wrapper geometry.
+The unbound control passes. The five bound cases still fail at the first
+paint pass because the image is missing. Steps 4 and 5 address this.

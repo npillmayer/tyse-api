@@ -4,8 +4,9 @@
 place a box between two paragraphs and let the ordinary paginator decide
 which page it belongs on. The CSS fitter already understands that arrangement.
 The [source resolver](../../pagelayout/content/load.go) now binds fixed
-interiors to source elements. Empty-span detection and delivery of the
-selected interior to the painter remain open.
+interiors to source elements. The paginator fits a custom box even when it
+is the only content in the document. Delivery of the selected interior to
+the painter remains open.
 
 ## One document, one reading order
 

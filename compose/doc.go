@@ -21,10 +21,21 @@
 // [Selection.Progress] before placing the box. Resume [Selection.Rest] with
 // the same service, optionally at another width.
 //
-// Use [Compose], [HBox] and [VBox] to assemble finished boxes. To place an
-// indivisible result between HTML paragraphs, return it from ResolveBox on
-// pagelayout/content.LoadOptions for an empty static block in the main flow.
-// The document paginator places the wrapper and its finished interior.
+// Use [Compose], [HBox] and [VBox] to place finished boxes intact.
+//
+// # Place a box in a document
+//
+// Bind an empty static block in the main flow through pagelayout/content.LoadOptions.
+// ResolveBox supplies a fixed result. ResolveContainer accepts a declaration
+// from [Container.DocumentBlock] for generated paragraphs that wrap to each
+// trial width. The paginator keeps either interior together.
+//
+// For responsive hosts, register the generated text service in [ExecutionConfig].
+// Leave out services borrowing the active document session. Pass the execution
+// in pagelayout.PaginationConfig.Containers or in each content.FitRequest and
+// content.IntrinsicRequest for direct trials on the document fitter.
+//
+// # Fill caller-supplied regions
 //
 // For caller-supplied regions, [NewExecution] binds producers, formatters
 // and fragmenters for one run. [NewBoxContent],

@@ -172,3 +172,20 @@ from the `tyse-api` module root, run
 TYSE_API_CUSTOM_DOCUMENT_PROOF="$PWD/compose/testdata/proof/custom-document.svg" go test ./internal/integration -run '^TestCustomDocumentProof$' -count=1
 rsvg-convert compose/testdata/proof/custom-document.svg -o /tmp/custom-document.png
 ```
+
+## Responsive warning in document flow
+
+[Compare the wide and narrow pages](responsive-document.svg) from
+[`TestResponsiveDocumentProof`](../../../internal/integration/responsive_document_test.go).
+The same generated heading and body occupy a single indivisible CSS host
+in both templates. A 460 px frame gives the body two lines and a 254 px
+frame gives it three. Only the complete pages are translated for comparison.
+
+The test checks the unrestricted winner against its isolated rendering,
+then repeats delivery after closing execution and preparation services.
+Normal runs compare SVG bytes. To regenerate from the module root, run
+
+```sh
+TYSE_API_RESPONSIVE_DOCUMENT_PROOF="$PWD/compose/testdata/proof/responsive-document.svg" go test ./internal/integration -run '^TestResponsiveDocumentProof$' -count=1
+rsvg-convert compose/testdata/proof/responsive-document.svg -o /tmp/responsive-document.png
+```

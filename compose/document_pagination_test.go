@@ -12,16 +12,8 @@ import (
 	"github.com/npillmayer/tyse-api/compose"
 )
 
-func TestDocumentPaginationBindings(t *testing.T) {
-	service, backend, items := hookInputs(t, "Heading", "Body")
-	warning, err := compose.NewContainer("backup", items...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := compose.NewContainer("backup", items...)
-	if err != nil {
-		t.Fatal(err)
-	}
+func prepareWarning(t *testing.T, warning compose.Container, backend *cellBackend) (*content.PreparedSnapshot, *content.PreparationSession) {
+	t.Helper()
 	declaration, err := warning.DocumentBlock()
 	if err != nil {
 		t.Fatal(err)
@@ -32,15 +24,103 @@ func TestDocumentPaginationBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := pagelayout.Plan(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
 	p, s, err := content.Prepare(doc, backend)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(func() { s.Close() })
+	return p, s
+}
+
+func TestDocumentExecutionServices(t *testing.T) {
+	service, backend, items := hookInputs(t, "Backup")
+	warning, err := compose.NewContainer("backup", items...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, s := prepareWarning(t, warning, backend)
+	document, err := compose.NewLayoutService(p, s, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { document.Close() })
+	root := p.Document().Residual().Root
+	whole, err := compose.NewContent(p, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fitter, err := content.NewFitter(p, s, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	bind := func(services ...*compose.LayoutService) *compose.Execution {
+		t.Helper()
+		callback := hookFormatter{
+			compose: func(r compose.ComposeRequest) (compose.Box, error) {
+				called = true
+				return r.Services.Layout(r.Items[0], compose.LayoutRequest{Width: r.ContentWidth})
+			},
+			measure: func(r compose.MeasureRequest) (layout.IntrinsicWidths, error) {
+				called = true
+				return r.Services.Intrinsic(r.Items[0], compose.IntrinsicRequest{Width: r.Width})
+			},
+		}
+		e, err := compose.NewExecution(compose.ExecutionConfig{
+			Services:   services,
+			Formatters: []compose.FormatterBinding{{Container: warning, Callback: callback}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { e.Close() })
+		return e
+	}
+	// Even an unused document service checks the session held by the fitter.
+	both := bind(service, document)
+	measure := content.IntrinsicRequest{Width: 180, Containers: both}
+	if got, err := fitter.MeasureIntrinsic(t.Context(), p, s, measure, backend); got != (layout.IntrinsicWidths{}) || !errors.Is(err, content.ErrSessionBusy) || called {
+		t.Fatal(got, err, called)
+	}
+	req := content.FitRequest{Width: 180, Complete: true, Containers: both}
+	if got, err := content.Fit(t.Context(), p, s, fitter, req, backend); got != nil || !errors.Is(err, content.ErrSessionBusy) || called {
+		t.Fatal(got, err, called)
+	}
+	// A native scope containing a responsive host requires the document fitter.
+	if got, err := both.Layout(t.Context(), whole, compose.LayoutRequest{Width: 180}); got.Valid() || !errors.Is(err, layout.ErrUnsupportedCapability) || called {
+		t.Fatal(got, err, called)
+	}
+	fill := compose.FillRequest{Width: 180, Height: 100, Policy: compose.MostProgress}
+	if got, err := both.Fill(t.Context(), whole, fill); got.Valid() || !errors.Is(err, layout.ErrUnsupportedCapability) || called {
+		t.Fatal(got, err, called)
+	}
+	textOnly := bind(service)
+	measure.Containers = textOnly
+	if got, err := fitter.MeasureIntrinsic(t.Context(), p, s, measure, backend); err != nil || got.MinContent == 0 || !called {
+		t.Fatal(got, err, called)
+	}
+	called = false
+	req.Containers = textOnly
+	if got, err := content.Fit(t.Context(), p, s, fitter, req, backend); err != nil || len(got) != 1 || !got[0].Complete() || !called {
+		t.Fatal(got, err, called)
+	}
+}
+
+func TestDocumentPaginationBindings(t *testing.T) {
+	service, backend, items := hookInputs(t, "Heading", "Body")
+	warning, err := compose.NewContainer("backup", items...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := compose.NewContainer("backup", items...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, s := prepareWarning(t, warning, backend)
+	plan, err := pagelayout.Plan(p.Document())
+	if err != nil {
+		t.Fatal(err)
+	}
 	catalog, err := template.Load(strings.NewReader(`<body><template id="test" data-type="page"><div style="width:300px;height:300px"><div style="position:fixed;flow-from:main;left:0;top:0;width:180px;height:100px"></div></div></template>`), template.LoadOptions{})
 	if err != nil {
 		t.Fatal(err)

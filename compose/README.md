@@ -3,8 +3,9 @@
 Use `compose` to measure, lay out and fill prepared paragraphs or blocks.
 A `Selection` pairs the finished `Box` with the exact remaining `Content`.
 Start with a [prepared document](#host-setup), a [string](#prepare-supplied-text)
-or a [mixed-style paragraph](#prepare-an-existing-paragraph). To place a
-finished result between paragraphs, [bind it to an HTML element](#place-a-box-in-a-document).
+or a [mixed-style paragraph](#prepare-an-existing-paragraph). Between HTML
+paragraphs you can [place a fixed chart](#place-a-box-in-a-document) or
+[reflow a warning at each frame width](#reflow-a-warning-in-a-document).
 
 ```go
 import "github.com/npillmayer/tyse-api/compose"
@@ -40,6 +41,10 @@ newly constructed whole material is never marked exhausted.
 Close the service and its borrowed preparation session separately. Copies
 of `LayoutService` share closure. Serialize all use, including closure,
 with other uses of shared services.
+
+If the scope contains a host bound through `ResolveContainer`, use the
+[document fitter or paginator](#reflow-a-warning-in-a-document). Direct
+`LayoutService` calls have no parameter for the document's formatter executor.
 
 ## Prepare supplied text
 
@@ -381,9 +386,79 @@ also shows how to prepare labels from `src.TextStyle` during loading, close
 their service and [draw the chart](testdata/proof/custom-document.svg)
 using glyph and image callbacks.
 
-The document binding accepts a finished box without declared cuts.
-For a responsive formatter or a split across regions you supply, see
-[custom block flow](#custom-block-flow).
+## Reflow a warning in a document
+
+Use `ResolveBox` for the fixed chart above. Use `ResolveContainer` when
+the same warning should wrap differently in two candidate frames. Both
+bindings keep the interior together. For cuts in caller-managed regions,
+see [custom block flow](#custom-block-flow).
+
+Run the [binding example](document_example_test.go) from `tyse-api`.
+
+```sh
+go test ./compose -run '^ExampleContainer_DocumentBlock$' -count=1 -v
+```
+
+The example fits one document twice. Five pixels of padding on each side
+leave 60 px in the wider frame and 30 px in the narrower one. The six
+letters of “Backup” occupy one line and then two. The example uses a
+[ten-pixel cell backend](compose_test.go) and the [labelRequest helper](text_test.go).
+The [Gentium Plus example](../internal/integration/responsive_document_test.go)
+adds a heading and a gap, then lets the paginator choose a template.
+[Compare the rendered pages](testdata/proof/responsive-document.svg).
+
+1. Use `NewTextService` to prepare each generated paragraph once.
+   Call `NewContainer` for each occurrence. When matching an empty
+   main-flow host, return the declaration from `warning.DocumentBlock()`
+   with `true` from `ResolveContainer`. The loader tries `ResolveBox` first.
+   A declaration reserves whole, distinct paragraphs and their owners.
+   Reusing a paragraph in another host conflicts even if the second
+   binding only claims a fixed prefix.
+2. Bind that same container to a formatter in `NewExecution`. A new
+   container with the same name has a different capability. Register
+   the text service in `ExecutionConfig.Services`. Leave out any service
+   that borrows the active document session. Execution checks every
+   registered service before calling the formatter. Even an unused
+   document service can cause `content.ErrSessionBusy`.
+3. In `Compose`, use `r.Services.Layout` on each admitted item at
+   `r.ContentWidth`. Return a finished box of exactly that width with
+   each input placed whole once. A `VBox` can include a `VSpace` between
+   children. CSS adds the host edges. For measurement, implement
+   `IntrinsicFormatter` and use `r.Services.Intrinsic`. In a vertical
+   stack take the largest `MinContent` and the largest `MaxContent` independently.
+4. Keep bindings stable through all trials. A short frame may defer the
+   warning and request another width. Serialize execution and use the
+   scoped services inside callbacks to avoid reentering a busy service.
+   After the final trial close the execution, text service and document
+   session. Keep borrowed fonts available for replay. `WalkPage` enters
+   the selected interior automatically.
+
+For a document containing a responsive host, choose the entry point
+according to the work you need.
+
+| Operation | Where to pass the execution |
+| --- | --- |
+| Search page templates | `pagelayout.PaginationConfig.Containers` |
+| Fit or resume a document at a known width | `content.FitRequest.Containers` on each `content.Fit` call |
+| Measure the document | `content.IntrinsicRequest.Containers` on `Fitter.MeasureIntrinsic` |
+
+`Execution.Layout` and `Execution.Fill` can format explicit entries from
+`NewContainerContent`. When given a native document scope, they cannot
+dispatch a responsive host inside it. Reaching that host returns
+`layout.ErrUnsupportedCapability`.
+
+For either kind of document binding, place a forced page break on an
+[enclosing block](../doc/CUSTOM-BOXES.md#current-limits). The span planner
+rejects a break on the host itself.
+
+A resolver error aborts loading. A missing binding, invalid width, declared
+cut, failed callback or incomplete coverage aborts the trial and discards
+earlier candidates. Place native results intact as children. Transferring
+their payloads to new boxes fails with `content.ErrUnsupportedBox`.
+Inspect `*layout.ExtensionError` with `errors.As` and
+the cause with `errors.Is`. A valid warning that is too tall can move to
+another frame. See [loader diagnostics](../../pagelayout/doc/CONTENT-LOADING.md#responsive-box-bindings)
+and the [document contract](../doc/CUSTOM-BOXES.md).
 
 ## Fill and carry exact remainders
 
@@ -511,8 +586,9 @@ provisional best, advance no input and leave earlier selections reusable.
 
 ## Custom block flow
 
-Use these entries for caller-supplied rectangles. For an HTML position,
-[return the finished box directly](#place-a-box-in-a-document).
+Use these entries for caller-supplied rectangles. At an HTML position,
+[return a finished box](#place-a-box-in-a-document) or
+[declare a responsive interior](#reflow-a-warning-in-a-document).
 
 `NewBoxContent` admits a finished Box at its fixed size. `NewContainerContent`
 admits a responsive formatter and preserves its ordered logical input scopes.

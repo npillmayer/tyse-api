@@ -1,8 +1,8 @@
 # Refactoring the TySE extension API
 
-**Status · 14 December 2026.** The first migration step is complete.
+**Status · 15 December 2026.** The Go facade and both document bindings are in place.
 [`compose`](../compose/README.md) and [`flow`](../flow/README.md) now live in
-`tyse-api`. The paginator can [place and paint a fixed custom box in an
+`tyse-api`. The paginator can [place and paint fixed and responsive boxes in an
 ordinary document](CUSTOM-BOXES.md). The rendering split and a hook for
 alternative page arrangements remain separate proposals.
 
@@ -38,7 +38,8 @@ or a drawing target without importing either TySE module.
 | Measure a paragraph, compose a custom row or try a prefix | [`tyse-api/compose`](../compose/README.md) | `layout` checks geometry and exact cuts, `content` checks source associations, the facade checks callback scope and issued results |
 | Fill a separate FIFO of custom blocks | [`tyse-api/flow`](../flow/README.md) | The flow accepts a selection only against its original version |
 | Supply template constraints or filter templates | Existing `template.ConstraintLoader` and `pagelayout.TemplateEligibility` | Template loader and paginator respectively |
-| Insert a fixed custom box between paragraphs | [`content.LoadOptions.ResolveBox`](../../pagelayout/content/load.go) binds the interior to its source element | CSS fits the wrapper. [`WalkPage`](../../pagelayout/paint/paint.go#L148) visits the selected interior in reading order. |
+| Reflow a warning between paragraphs | [`Container.DocumentBlock`](../compose/document_example_test.go) supplies `ResolveContainer` | Page trials borrow `PaginationConfig.Containers`. The selected page retains the finished box. |
+| Insert a fixed custom box between paragraphs | [`content.LoadOptions.ResolveBox`](../../pagelayout/content/load.go) binds the interior to its source element | CSS fits the wrapper. [`WalkPage`](../../pagelayout/paint/paint.go) visits the selected interior in reading order. |
 | Recolor text or suppress backgrounds | Existing `print.Transform` and `print.Rewrite` | `print` constructs a new logical page, the target checks renderability |
 | Export to another device | Implement `print.Target` | The destination validates each batch and owns device resources |
 | Enable these policies for a publication | Job configuration in `tyse` | The typesetter owns ordering, resource lifetime, failure handling and publication |
@@ -103,7 +104,7 @@ Three existing concepts deserve different treatment.
    geometry with ordered placements, bounds, optional baseline, retained output and
    possible cuts. Composition permits overlap and overflow. Physical fitting is
    checked separately. Neither composition nor painting advances a source cursor.
-3. A source [content.Box](../../pagelayout/content/document.go#L91) belongs to a
+3. A source [content.Box](../../pagelayout/content/document.go) belongs to a
    particular content snapshot. The
    [content adapter](../../pagelayout/content/finished_box.go) knows which source
    occurrences a finished result claims. It also knows when repeating a table header
@@ -117,9 +118,9 @@ This is a reason to preserve the two checks even where the constructors have the
 same names.
 
 Keep the ability to host a foreign interior in CSS. The
-[intrinsic pass](../../css-box-layout/layout/intrinsic.go#L242) asks for width
+[intrinsic pass](../../css-box-layout/layout/intrinsic.go) asks for width
 bounds. CSS resolves the actual width. The
-[structural fitter](../../css-box-layout/layout/fit_custom.go#L73) knows how much
+[structural fitter](../../css-box-layout/layout/fit_custom.go) knows how much
 height remains after preceding content, margins and opening edges. It also accounts
 for closing edges, checks descendant overflow, and carries the exact fixed suffix of
 a split box to the next receiver. Recomputing a responsive box at the next width
@@ -155,7 +156,7 @@ try several layouts without consuming the parent. A
 [selection](../compose/layout.go) pairs a finished box with progress
 and the exact remainder needed to resume through the same service.
 
-The facade's [execution code](../compose/hook_run.go#L173) can
+The facade's [execution code](../compose/hook_run.go) can
 require a complete issued result for each required child because it knows which
 trials the callback was allowed to perform. A composite made from a subset of
 children cannot establish a parent continuation. Doing that would require
@@ -164,7 +165,7 @@ in the native fitter.
 
 Keep source projection, preparation, continuations, detached output,
 [custom block admission and fitting](../../pagelayout/content/block.go) and
-[authority to repeat headers](../../pagelayout/content/table_box.go#L201) in
+[authority to repeat headers](../../pagelayout/content/table_box.go) in
 `pagelayout/content`. As a second pass, look at
 [content/extension.go](../../pagelayout/content/extension.go).
 
@@ -185,21 +186,27 @@ Keep source projection, preparation, continuations, detached output,
 or a zero-height completion. It depends only on content, layout and registers. It
 lives in `tyse-api/flow` and can be used independently of `tyse-api/compose`.
 
-The [document state](../../pagelayout/state.go#L145) holds a bank of
+The [document state](../../pagelayout/state.go) holds a bank of
 `content.Box` entries with a source plan and continuation state.
-[Frame trials](../../pagelayout/page_arrangements.go#L99) fit prepared source,
+[Frame trials](../../pagelayout/page_arrangements.go) fit prepared source,
 compose fragments and determine which anchors survived.
-[Selected frames](../../pagelayout/page.go#L28) carry `content.FitFragment` values.
+[Selected frames](../../pagelayout/page.go) carry `content.FitFragment` values.
 **Accepting a `BlockFlow` selection cannot advance a document register.**
 For a box between paragraphs, [`LoadOptions.ResolveBox`](../../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs)
 binds a finished, indivisible box to an empty main-flow block. Both paragraphs
 and the custom wrapper stay in one tree. The [acceptance cases](CUSTOM-BOXES-PLAN.md#acceptance-test)
 check page selection and painting of the fixed interior after preparation closes.
+For [responsive interiors](CUSTOM-BOXES.md#responsive-interiors), `pagelayout/content`
+owns source reservations and validates each result. Fixed and responsive
+bindings share a [native box check](../../pagelayout/content/finished_box.go)
+that keeps paint payloads on their original allocations. The application binds
+`compose.Execution` through `layout.ContainerExecutor`. Neither engine imports
+the facade, and the execution stays outside frozen pages and continuations.
 
 Keep template loading and constraint validation in `pagelayout/template`. Keep
 competing arrangements, activation, deferral, scoring, search limits, successor
 construction and delivery of frozen pages in the paginator. The
-[four-line regression](../../pagelayout/page_test.go#L163) illustrates why. With
+[four-line regression](../../pagelayout/page_test.go) illustrates why. With
 room for three lines then two, a local maximum would take three and leave one. The
 paginator prefers two and two. A convenience `Fill(MostProgress)` would erase the
 winning alternative.
@@ -229,14 +236,14 @@ guarantee stops at a batch. File publication remains the application's
 responsibility.
 
 The concrete coupling worth removing is
-[PDFDecorations](../../docrender/adapter/pagelayout/decorations.go#L23). Keep a
+[PDFDecorations](../../docrender/adapter/pagelayout/decorations.go). Keep a
 common conversion implementation and put the PDF-specific error translation in a
 separate adapter. A caller satisfied with neutral conversion errors can already use
 `Decorations(page)` since the PDF page implements `print.Target`. Preserve the
 specific binding if callers depend on its error classifications.
 
-[TySE currently delivers directly](../../tyse/internal/typeset/render.go#L165).
-[The experimental demo](../../tytui/demo/pdf.go#L214) demonstrates capture, optional
+[TySE currently delivers directly](../../tyse/internal/typeset/render.go).
+[The experimental demo](../../tytui/demo/pdf.go) demonstrates capture, optional
 rewriting and replay. Let TySE select the path and supply page identity, filter
 order and resource lifetime. Use `print.Transform` directly for a simple filter.
 Introduce `tyse-api/output` only when there is job-level behavior to express.
@@ -298,10 +305,12 @@ end-to-end TySE build.
    ordinary page selection and painting. See the [verified contract](CUSTOM-BOXES-PLAN.md#checklist)
    and [bookshop proof](../compose/testdata/proof/custom-document.svg).
    Keep `BlockFlow` as a convenience for callers managing their own regions.
-4. Extend document fitting to responsive interiors, then declared fragmentation.
+4. **Complete.** [Responsive document interiors](RESPONSIVE-BOXES-PLAN.md)
+   reflow during ordinary page search. See the [two-width proof](../compose/testdata/proof/responsive-document.svg).
+5. Specify when the remainder becomes fixed before admitting declared cuts.
    Consider a page arrangement hook only for a feature that needs it, such as
    the anchored row above.
-5. Revisit the PDF binding and update direct application callers independently
+6. Revisit the PDF binding and update direct application callers independently
    of the layout work.
 
 ## Decisions still open

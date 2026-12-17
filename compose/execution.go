@@ -15,6 +15,9 @@ import (
 // already prepared Content. It is included among Services automatically.
 type ExecutionConfig struct {
 	Fragmenters []FragmenterBinding
+	// Each invocation checks every registered service before calling the
+	// formatter. When fitting a document, omit services borrowing its active
+	// session or the check will fail with content.ErrSessionBusy.
 	Services    []*LayoutService
 	TextService *LayoutService
 	Producers   []ProducerBinding

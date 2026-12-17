@@ -1,8 +1,8 @@
 # Implementation plan for responsive, indivisible interiors
 
-**Proposed · 14 December 2026.** A warning between two paragraphs should
-wrap to the available column width and stay together. The same loaded
-document must support competing page templates. The formatter chooses how
+**Completed · 15 December 2026.** A warning between two paragraphs
+wraps to the available column width and stays together. The same loaded
+document supports competing page templates. The formatter chooses how
 to arrange the warning. The paginator chooses where it goes.
 
 The [fixed-box implementation](CUSTOM-BOXES-PLAN.md) is the baseline.
@@ -54,7 +54,7 @@ leave its heading behind or truncate the body. A new width can change the
 layout of a still-pending warning. Once consumed, it cannot be formatted
 again on that continuation.
 
-## Existing machinery and the missing connection
+## Responsibilities by module
 
 | Layer | Reuse | Change in this stage |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ already paints a finished assembly between HTML paragraphs. Combine these
 two behaviors without creating a `BlockFlow` or importing `tyse-api` into
 either engine.
 
-## Proposed Go boundary
+## Go API boundary
 
 Loading, direct fitting, intrinsic measurement and ordinary page search
 now support responsive document hosts.
@@ -113,8 +113,10 @@ outside shared state, documents, checkpoints, selections and paint data.
 Prepare its inputs before pagination, either up front or during resolution
 if `SourceInfo.TextStyle` is needed. Finish binding the execution after
 loading. During a callback, use `request.Services.Layout` on the admitted
-items. Reentering the active document session or the public execution can
-fail its busy guard. Serialize use and clean up partial setup on errors.
+items. Keep services borrowing the document session out of the execution.
+Every registered service is checked before dispatch. The active document
+session fails this check with `content.ErrSessionBusy`. Serialize use,
+avoid reentering the public execution and clean up partial setup on errors.
 Close execution, borrowed services and document session after the final
 trial, before drawing. Keep borrowed fonts valid through replay.
 
@@ -165,11 +167,13 @@ Check these as paragraph origins, independently of glyph baselines.
 
 #### Baseline results
 
-Run the [warning tests](../../pagelayout/paint/responsive_box_test.go)
+The [core fitter test](../../pagelayout/content/responsive_fit_test.go)
+and [fixed control](../../pagelayout/paint/responsive_box_test.go) use the
+same [warning fixture](../../pagelayout/internal/warningtest/). Run both
 from the `pagelayout` module root.
 
 ```sh
-go test ./paint -run '^Test(ResponsiveWarningCore|FixedWarningPaginationAndPaint)$' -count=1 -v
+go test ./content ./paint -run '^Test(ResponsiveWarningCore|FixedWarningPaginationAndPaint)$' -count=1 -v
 ```
 
 The core fitter requests 200 and 120 px from the same formatter. Each
@@ -234,7 +238,7 @@ the owner also contributes its opening and closing edges. Each trial
 checks the original group and owner, zero start, final byte offset and
 completion together. Two partial selections cannot substitute for a whole
 paragraph. Run `go test ./content -run 'TestResolveContainer|TestContainer'`
-in `pagelayout`. Step 4 will call this check from the document fitter.
+in `pagelayout`. The document fitter calls this check during composition.
 
 ### 4. Connect the document fitter
 
@@ -258,9 +262,9 @@ in `pagelayout`. Step 4 will call this check from the document fitter.
   candidate set, even after an earlier prefix was found. Test retry from
   the untouched input and the complete-mode finite fitter.
 
-The [document fitter tests](../../pagelayout/paint/responsive_box_test.go)
+The [document fitter tests](../../pagelayout/content/responsive_fit_test.go)
 exercise exact fits, one-pixel misses, complete mode and retries from the
-checkpoint after A. Run `go test ./paint -run TestResponsiveWarning` in
+checkpoint after A. Run `go test ./content -run TestResponsiveWarning` in
 `pagelayout`. The [Go API test](../compose/block_test.go) uses a separate
 text service and a single execution for both widths. Run
 `go test ./compose -run TestContainerDocumentBlockFit` in `tyse-api`.
@@ -286,58 +290,90 @@ text service and a single execution for both widths. Run
   Do not cache by capability alone or depend on a particular invocation
   count during search. Start without a new cache.
 
-The [search tests](../../pagelayout/paint/responsive_search_test.go)
+The [search tests](../../pagelayout/responsive_search_test.go)
 check template competition in both orders. After A the retained position
 is immediately before the custom host. Resuming at 214 × 60 or 134 × 80
 fits the whole warning and B exactly. An impossible warning yields
 `SearchInfeasible` with no selected pages. The empty-span fixture puts
 forced breaks on ordinary sections, as required by the existing span planner.
 
-Run `go test ./paint -run TestResponsiveWarning` and
-`go test . -run 'TestPageContainers|TestContentHeightRejectsResponsiveHost'`
-in `pagelayout`. Run `go test ./compose -run TestDocumentPaginationBindings`
-in `tyse-api` for closed, incorrectly bound and work-limited executions.
+Run `go test . ./paint -run 'TestResponsiveWarning|TestPageContainers|TestContentHeightRejectsResponsiveHost|TestCustomHostForcedBreak'`
+in `pagelayout`. Run `go test ./compose -run 'TestDocumentExecutionServices|TestDocumentPaginationBindings'`
+in `tyse-api` for session ownership, unsupported native scopes, closed
+executions, incorrect bindings and work limits.
 
 ### 6. Verify selection, delivery and replay
 
-- [ ] Check that [`freezeFragment`](../../pagelayout/content/fit.go#L563)
+- [x] Check that [`freezeFragment`](../../pagelayout/content/fit.go)
   retains the exact selected output, with matching wrapper, first and last
   edges and no remainder. A prefix before the warning has no interior.
   [`SelectedBox.Interior`](../../pagelayout/content/selected.go) must still
   return the chosen geometry after another trial and after closure.
-- [ ] Complete the acceptance matrix. Close all services and seal counters.
+- [x] Complete the acceptance matrix. Close all services and seal counters.
   Ship each selected sequence twice. Check one wrapper decoration, both
   generated paragraphs in order, translated positions and unchanged
   counters. Confirm a later paint failure retains its cause and does not
   invalidate the frozen selection. Reuse `WalkPage` without a second walk.
 
+The [search and paint tests](../../pagelayout/paint/responsive_search_test.go)
+exercise the acceptance matrix and competing templates. The
+[replay tests](../../pagelayout/paint/responsive_replay_test.go)
+compare the selected handle with the formatter's actual outputs and refit
+the same document at the other width. After closing the document and
+generated paragraph sessions, they ship the selection twice successfully.
+Between those passes, the body paint callback fails deliberately. Delivery
+reports the failing page and preserves the paragraph context and cause.
+The final pass checks positions, line counts and decoration again, with
+no further measurement, fitting or formatter calls.
+
+Run `go test ./paint -run 'Test(ResponsiveWarning|FixedWarning)' -count=1`
+in `pagelayout`. The fixture uses synthetic paragraphs. Step 7 covers
+glyph output with real fonts.
+
 ### 7. Produce a real-font proof
 
-- [ ] Add `TestResponsiveDocumentProof` under [internal/integration](../internal/integration/).
+- [x] Add `TestResponsiveDocumentProof` under [internal/integration](../internal/integration/).
   Reuse the pinned Gentium Plus faces, service counters and SVG helpers.
   Use a real `compose.Execution` with a formatter implementing composition
   and intrinsic measurement. Choose widths that demonstrably change the
   number of body lines. Keep the heading on one line in both.
-- [ ] Use the same prepared document and bindings for two template choices.
+- [x] Use the same prepared document and bindings for two template choices.
   Select each independently with controlled eligibility. Assert equal
   logical coverage, different line counts and heights, correct placement of
   B and stable glyphs on replay. Also let search choose freely and compare
   its winner with the corresponding isolated result.
-- [ ] Save both rendered pages side by side in
+- [x] Save both rendered pages side by side in
   `compose/testdata/proof/responsive-document.svg`. Translate whole pages
   only for the comparison. Use actual page callbacks for all content.
   Compare bytes on normal runs, provide explicit opt-in regeneration,
   rasterize and inspect for clipped text, duplicated borders and bad offsets.
 
+The [Gentium Plus proof](../compose/testdata/proof/responsive-document.svg)
+uses 460 px and 254 px frames. The heading stays on one line. The body
+wraps to two and three lines respectively, increasing the wrapper height
+from 125.89 px to 155.19 px. In both layouts the following paragraph
+starts 20 px below the wrapper. Free search selected the wide page.
+Raster inspection confirmed a single border and no clipped text.
+
+Run the [integration test](../internal/integration/responsive_document_test.go)
+from `tyse-api`. Only set the output path to replace the reference SVG
+intentionally.
+
+```sh
+go test ./internal/integration -run '^TestResponsiveDocumentProof$' -count=1
+TYSE_API_RESPONSIVE_DOCUMENT_PROOF="$PWD/compose/testdata/proof/responsive-document.svg" \
+  go test ./internal/integration -run '^TestResponsiveDocumentProof$' -count=1
+```
+
 ### 8. Publish the contract
 
-- [ ] Update the [composition guide](../compose/README.md), [custom-box
+- [x] Update the [composition guide](../compose/README.md), [custom-box
   design](CUSTOM-BOXES.md), [migration status](API-REFACTORING.md),
   [loader guide](../../pagelayout/content/README.md) and [extension design](../../pagelayout/doc/API.md).
   Include a runnable binding example, resource lifetimes, failure modes
   and a link to the comparison proof. Keep the fixed chart as the simpler
   alternative. Update sibling guides where they describe fixed-only loading.
-- [ ] Run the following from the `tyse-api` root with sibling checkouts.
+- [x] Run the following from the `tyse-api` root with sibling checkouts.
   Check existing fixed-box proofs and package dependency tests unchanged.
 
 ```sh
@@ -348,6 +384,30 @@ go vet ./...
 go test -race ./internal/integration -run '^Test(ResponsiveDocumentProof|CustomDocumentProof)$' -count=1
 (cd ../pagelayout && go test -race ./content ./paint/... . -count=1)
 ```
+
+All commands above passed again after consolidation on 16 December 2026,
+including the fixed and responsive SVG comparisons and production
+dependency checks. The
+[runnable binding example](../compose/document_example_test.go) also
+passes independently with `go test ./compose -run '^ExampleContainer_DocumentBlock$' -count=1`.
+See the [composition guide](../compose/README.md#reflow-a-warning-in-a-document)
+for service lifetimes and error handling.
+
+### Consolidation after review
+
+The [shared validation](../../pagelayout/content/finished_box.go) binds
+each native payload to the immutable box that owns its geometry. A
+[faulty executor](../../pagelayout/internal/warningtest/warning.go) keeps
+both paragraph payloads but strips their bounds and gives each a height
+of one pixel. The fitter rejects the entire trial, including any earlier
+prefix. From the same input a valid warning needs 50 px, so a 16 px frame
+has no candidate and a 50 px frame fits exactly. The fixed loader also
+[rejects a resized image](../../pagelayout/content/resolve_box_test.go).
+
+The [service tests](../compose/document_pagination_test.go) cover the
+document session guard and a successful retry using only the generated
+text service. The [span tests](../../pagelayout/plan_custom_test.go)
+check forced breaks on the host and on an enclosing section for both bindings.
 
 ## Completion boundary
 

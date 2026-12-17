@@ -8,11 +8,12 @@ The [TySE typesetter](../tyse/README.md) owns the command line and the job.
 | --- | --- | --- |
 | Prepare a label, measure a paragraph, compose a panel or format a table | [`compose`](compose/README.md) | [Layout examples](compose/example_test.go) and [callbacks](compose/hook_example_test.go) |
 | Insert a finished chart between HTML paragraphs | [`content.LoadOptions.ResolveBox`](../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs) | [Bookshop example](internal/integration/paint_custom_document_test.go) and [rendered page](compose/testdata/proof/custom-document.svg) |
+| Reflow a warning at each frame width | [`Container.DocumentBlock`](compose/README.md#reflow-a-warning-in-a-document) | [Runnable example](compose/document_example_test.go) and [side-by-side proof](compose/testdata/proof/responsive-document.svg) |
 | Fill a region from a queue of custom blocks and decide whether to advance | [`flow`](flow/README.md) | [Try three blocks](flow/example_test.go) |
 | Paginate a styled HTML document with a template collection | [`pagelayout`](../pagelayout/README.md) | [Prepare the inputs](../pagelayout/README.md#prepare-the-inputs) |
 
-**When the paginator chooses the frame**, return a finished, indivisible
-`compose.Box` from the resolver for an empty static block in the main text.
+**When the paginator chooses the frame**, bind an empty static main-flow block
+to a finished box or a formatter declaration. Both move as a unit.
 CSS supplies the wrapper and `WalkPage` paints the interior in reading order.
 The [document guide](doc/CUSTOM-BOXES.md) follows the chart from HTML to SVG.
 

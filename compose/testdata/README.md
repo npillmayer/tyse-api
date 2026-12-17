@@ -62,6 +62,8 @@ rejects a short receiver, retries successfully, accepts the exact suffix, closes
 all execution, then paints twice with sealed service counters. Regenerate only
 intentionally using `TYSE_API_CUSTOM_FLOW_PROOF` on that test.
 
+For a warning that changes height with the frame, see the [responsive proof](proof/README.md#responsive-warning-in-document-flow).
+
 For a fixed box in an HTML document, see the [bookshop proof](proof/README.md#custom-box-in-document-flow).
 The [integration test](../../internal/integration/paint_custom_document_test.go)
 loads the chart and its surrounding paragraphs as one main branch. The

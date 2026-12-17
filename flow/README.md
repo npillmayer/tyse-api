@@ -4,7 +4,9 @@ Use `flow` when you have a queue of custom blocks and want to try several
 receiving rectangles before choosing one. This queue is independent of the
 [document paginator](../../pagelayout/README.md) and its HTML channels.
 For a chart between paragraphs, [bind the finished box to the HTML](../compose/README.md#place-a-box-in-a-document)
-with `content.LoadOptions.ResolveBox`. The paginator then owns placement
+with `content.LoadOptions.ResolveBox`. For a warning that wraps at each width,
+[bind a formatter](../compose/README.md#reflow-a-warning-in-a-document)
+with `content.LoadOptions.ResolveContainer`. The paginator owns placement
 and continuation. Accepting a `BlockFlow` trial advances only that queue.
 
 ```go

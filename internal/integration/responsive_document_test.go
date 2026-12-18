@@ -28,9 +28,9 @@ h1 { margin:0; font-size:32px; font-weight:700 }
 <body>
 <p class="section">BOOKSHOP NOTES / 07</p>
 <h1>Stock updates</h1>
-<p style="padding-top:10px;padding-bottom:20px">Before updating the catalogue, check the following.</p>
+<p style="padding-top:10px;padding-bottom:20px">` + backupBefore + `</p>
 <div class="warning" data-tyse-box="backup"></div>
-<p style="padding-top:20px">Continue when the copy is complete.</p>
+<p style="padding-top:20px">` + backupAfter + `</p>
 </body>`
 
 const catalogueTemplates = `<style>
@@ -41,8 +41,12 @@ const catalogueTemplates = `<style>
 <template id="narrow" data-type="page"><div class="sheet" style="width:326px"><div class="story" style="width:254px"></div></div></template>
 </body>`
 
-const backupHeading = "Keep a backup"
-const backupBody = "Save a copy of the original catalogue before you replace it."
+const (
+	backupBefore  = "Before updating the catalogue, check the following."
+	backupHeading = "Keep a backup"
+	backupBody    = "Save a copy of the original catalogue before you replace it."
+	backupAfter   = "Continue when the copy is complete."
+)
 
 type backupFormatter struct{ measures, layouts int }
 
@@ -77,34 +81,77 @@ func (f *backupFormatter) Compose(r compose.ComposeRequest) (compose.Box, error)
 	return compose.VBox(heading, gap, body)
 }
 
-func TestResponsiveDocumentProof(t *testing.T) {
+// Both warning fixtures use the same faces and service for generated paragraphs.
+type warningServices struct {
+	backend *prep.Backend
+	calls   *services
+	fitter  *boxFitter
+	text    *compose.LayoutService
+}
+
+func newWarningServices(t *testing.T) warningServices {
+	t.Helper()
 	backend, calls := gentiumPreparation(t)
 	fitter := &boxFitter{GroupFitter: prep.FittingAdapter()}
 	text, err := compose.NewTextService(backend, fitter)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer text.Close()
+	t.Cleanup(func() { text.Close() })
+	return warningServices{backend, calls, fitter, text}
+}
+
+func (w warningServices) container(t *testing.T, src content.SourceInfo, name string, labels ...string) (compose.Container, error) {
+	t.Helper()
+	var items []compose.Content
+	for _, label := range labels {
+		style := src.TextStyle
+		if label == backupHeading {
+			style.Weight = 700
+		}
+		item, err := w.text.PrepareText(t.Context(), compose.TextRequest{Text: label, Style: style, Origin: compose.GeneratedOrigin{Name: label}})
+		if err != nil {
+			return compose.Container{}, err
+		}
+		items = append(items, item)
+	}
+	return compose.NewContainer(name, items...)
+}
+
+func (w warningServices) pagination(t *testing.T, doc *content.Document, execution *compose.Execution) pagelayout.PaginationConfig {
+	t.Helper()
+	plan, err := pagelayout.Plan(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, session, err := content.Prepare(doc, w.backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return pagelayout.PaginationConfig{Plan: plan, Prepared: prepared, Session: session, Fitter: w.fitter, Containers: execution}
+}
+
+func (w warningServices) seal(t *testing.T, execution *compose.Execution, session *content.PreparationSession) {
+	t.Helper()
+	for _, closeService := range []func() error{execution.Close, w.text.Close, session.Close} {
+		if err := closeService(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.calls.sealed, w.fitter.sealed = true, true
+}
+
+func TestResponsiveDocumentProof(t *testing.T) {
+	w := newWarningServices(t)
 	var warning compose.Container
 	doc, err := content.Load(strings.NewReader(catalogueHTML), content.LoadOptions{SourceName: "catalogue.html", ResolveContainer: func(src content.SourceInfo) (content.ContainerDeclaration, bool, error) {
 		for _, attr := range src.Attributes {
 			if attr.Key != "data-tyse-box" || attr.Val != "backup" {
 				continue
 			}
-			var items []compose.Content
-			for i, label := range []string{backupHeading, backupBody} {
-				style := src.TextStyle
-				if i == 0 {
-					style.Weight = 700
-				}
-				item, err := text.PrepareText(t.Context(), compose.TextRequest{Text: label, Style: style, Origin: compose.GeneratedOrigin{Name: label}})
-				if err != nil {
-					return content.ContainerDeclaration{}, false, err
-				}
-				items = append(items, item)
-			}
 			var err error
-			warning, err = compose.NewContainer("backup", items...)
+			warning, err = w.container(t, src, "backup", backupHeading, backupBody)
 			if err != nil {
 				return content.ContainerDeclaration{}, false, err
 			}
@@ -117,7 +164,7 @@ func TestResponsiveDocumentProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	formatter := new(backupFormatter)
-	execution, err := compose.NewExecution(compose.ExecutionConfig{Services: []*compose.LayoutService{text}, Formatters: []compose.FormatterBinding{{Container: warning, Callback: formatter}}})
+	execution, err := compose.NewExecution(compose.ExecutionConfig{Services: []*compose.LayoutService{w.text}, Formatters: []compose.FormatterBinding{{Container: warning, Callback: formatter}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,18 +177,11 @@ func TestResponsiveDocumentProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := pagelayout.Plan(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, s, err := content.Prepare(doc, backend)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	config := w.pagination(t, doc, execution)
+	config.Catalog = catalog
 	choose := func(id string) *pagelayout.Sequence {
 		t.Helper()
-		cfg := pagelayout.PaginationConfig{Plan: plan, Catalog: catalog, Prepared: p, Session: s, Fitter: fitter, Containers: execution}
+		cfg := config
 		if id != "" {
 			cfg.Eligible = func(_ pagelayout.State, page *template.Template) (bool, error) { return page.ID() == id, nil }
 		}
@@ -160,15 +200,10 @@ func TestResponsiveDocumentProof(t *testing.T) {
 		return seq
 	}
 	wide, narrow, winner := choose("wide"), choose("narrow"), choose("")
-	for _, closeService := range []func() error{execution.Close, text.Close, s.Close} {
-		if err := closeService(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	calls.sealed, fitter.sealed = true, true
-	before, fits, callbacks := calls.counts(), fitter.calls, *formatter
+	w.seal(t, execution, config.Session)
+	before, fits, callbacks := w.calls.counts(), w.fitter.calls, *formatter
 	proof := drawCatalogue(t, wide, narrow, winner)
-	if proof != drawCatalogue(t, wide, narrow, winner) || before != calls.counts() || fits != fitter.calls || callbacks != *formatter {
+	if proof != drawCatalogue(t, wide, narrow, winner) || before != w.calls.counts() || fits != w.fitter.calls || callbacks != *formatter {
 		t.Fatal("replay changed glyphs or invoked a layout service")
 	}
 	if path := os.Getenv("TYSE_API_RESPONSIVE_DOCUMENT_PROOF"); path != "" {

@@ -1,21 +1,23 @@
 # TySE Go extension API
 
-Use these Go packages to compose finished boxes for a document or to try
-layouts in regions you supply.
+Use these Go packages to supply paragraphs, compose finished boxes for a
+document or try layouts in regions you supply.
 The [TySE typesetter](../tyse/README.md) owns the command line and the job.
 
 | What you want to do | Entry point | Start here |
 | --- | --- | --- |
 | Prepare a label, measure a paragraph, compose a panel or format a table | [`compose`](compose/README.md) | [Layout examples](compose/example_test.go) and [callbacks](compose/hook_example_test.go) |
 | Insert a finished chart between HTML paragraphs | [`content.LoadOptions.ResolveBox`](../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs) | [Bookshop example](internal/integration/paint_custom_document_test.go) and [rendered page](compose/testdata/proof/custom-document.svg) |
-| Reflow a warning at each frame width | [`Container.DocumentBlock`](compose/README.md#reflow-a-warning-in-a-document) | [Runnable example](compose/document_example_test.go) and [side-by-side proof](compose/testdata/proof/responsive-document.svg) |
+| Reflow a warning that stays together | [`Container.DocumentBlock`](compose/README.md#reflow-a-warning-in-a-document) | [Runnable example](compose/document_example_test.go) and [side-by-side proof](compose/testdata/proof/responsive-document.svg) |
+| Let a warning span frames and keep its heading with the first paragraph | [`KeepTogether` and `Paragraphs`](compose/README.md#let-a-warning-span-frames) | [Runnable example](compose/structure_example_test.go) and [three-frame proof](compose/testdata/proof/structured-document.svg) |
 | Fill a region from a queue of custom blocks and decide whether to advance | [`flow`](flow/README.md) | [Try three blocks](flow/example_test.go) |
 | Paginate a styled HTML document with a template collection | [`pagelayout`](../pagelayout/README.md) | [Prepare the inputs](../pagelayout/README.md#prepare-the-inputs) |
 
-**When the paginator chooses the frame**, bind an empty static main-flow block
-to a finished box or a formatter declaration. Both move as a unit.
-CSS supplies the wrapper and `WalkPage` paints the interior in reading order.
-The [document guide](doc/CUSTOM-BOXES.md) follows the chart from HTML to SVG.
+**When the paginator chooses the frame**, ordinary HTML paragraphs already
+participate in page breaking. An extension can bind an empty static block
+to a fixed box, a responsive formatter or a sequence of paragraphs. Only
+the paragraphs can split across frames. The [document guide](doc/CUSTOM-BOXES.md)
+follows these bindings from HTML to selected output.
 
 **When you choose the region**, use `flow` independently or combine it with
 `compose`. Call `compose.Content.FlowBlock()` on an admitted custom entry and
@@ -28,7 +30,8 @@ and [design notes](doc/API-REFACTORING.md) for the division of responsibilities.
 ## Development
 
 Use Go 1.27.4 or newer and the sibling checkouts listed in [go.mod](go.mod).
-The [integration tests](internal/integration/) also read pinned font fixtures
+The [structured warning example](compose/structure_example_test.go) and
+[integration tests](internal/integration/) also read Gentium Plus font files
 from the sibling `opentype` and `tytui` checkouts. The [rendering examples](compose/testdata/proof/README.md)
 describe how to inspect and reproduce the SVGs.
 

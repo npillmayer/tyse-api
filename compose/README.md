@@ -3,13 +3,23 @@
 Use `compose` to measure, lay out and fill prepared paragraphs or blocks.
 A `Selection` pairs the finished `Box` with the exact remaining `Content`.
 Start with a [prepared document](#host-setup), a [string](#prepare-supplied-text)
-or a [mixed-style paragraph](#prepare-an-existing-paragraph). Between HTML
-paragraphs you can [place a fixed chart](#place-a-box-in-a-document) or
-[reflow a warning at each frame width](#reflow-a-warning-in-a-document).
+or a [mixed-style paragraph](#prepare-an-existing-paragraph). You can also
+[declare paragraphs for an empty HTML block](#let-a-warning-span-frames)
+before the document is prepared.
 
 ```go
 import "github.com/npillmayer/tyse-api/compose"
 ```
+
+## Choose how content enters the layout
+
+| What the application has | Use | Who chooses the break? |
+| --- | --- | --- |
+| Ordinary markup, links or styled runs | [HTML and CSS](../../pagelayout/content/README.md#load-and-route-html) | The document fitter offers legal prefixes to the paginator. |
+| Finished geometry, such as a chart | [`ResolveBox`](#place-a-box-in-a-document) | The paginator places the entire box. |
+| A formatter that needs the receiving width | [`ResolveContainer`](#reflow-a-warning-in-a-document) | The formatter builds one complete interior per trial. The paginator can defer it. |
+| Paragraphs that can span frames | [`ResolveStructure`](#let-a-warning-span-frames) | The paginator chooses among prefixes that respect your keeps. |
+| A queue and rectangles you control | [`flow.BlockFlow`](../flow/README.md) | You try and accept a prefix independently of document pagination. |
 
 ## Host setup
 
@@ -447,7 +457,7 @@ according to the work you need.
 dispatch a responsive host inside it. Reaching that host returns
 `layout.ErrUnsupportedCapability`.
 
-For either kind of document binding, place a forced page break on an
+For fixed and responsive interiors, place a forced page break on an
 [enclosing block](../doc/CUSTOM-BOXES.md#current-limits). The span planner
 rejects a break on the host itself.
 
@@ -459,6 +469,57 @@ Inspect `*layout.ExtensionError` with `errors.As` and
 the cause with `errors.Is`. A valid warning that is too tall can move to
 another frame. See [loader diagnostics](../../pagelayout/doc/CONTENT-LOADING.md#responsive-box-bindings)
 and the [document contract](../doc/CUSTOM-BOXES.md).
+
+## Let a warning span frames
+
+The [runnable Go example](structure_example_test.go) loads an empty
+`<section data-tyse-structure="backup"></section>` between two paragraphs.
+The application recognizes the attribute in `content.LoadOptions.ResolveStructure`.
+It copies `src.TextStyle` into each `compose.Paragraph`, changes the heading's
+weight to 700 and sets `SpaceBefore` to 4 CSS pixels for each body paragraph.
+Each paragraph needs a nonblank `Text.Origin.Name` and literal UTF-8 text
+that survives whitespace processing. Use ordinary HTML for mixed inline styles.
+
+```go
+opening := compose.KeepTogether(heading, p1)
+if whole {
+    return content.NewStructure(opening, compose.KeepTogether(p2), compose.KeepTogether(p3))
+}
+return content.NewStructure(opening, compose.Paragraphs(p2, p3))
+```
+
+Both choices keep the heading and **all** of the first paragraph together.
+Two separate keeps allow a break between P2 and P3. A single
+`KeepTogether(p2, p3)` would require both to fit in the same frame.
+`Paragraphs` permits ordinary line breaks across frames. All paragraphs
+wrap at the available width.
+
+Return the declaration, `true` and the construction error from the resolver.
+The [loader](../../pagelayout/doc/CONTENT-LOADING.md#structured-paragraph-bindings)
+preserves the section as an ordinary block. It can carry `break-before:page`.
+Call `pagelayout.Plan`, then `content.Prepare` once for the document.
+These paragraphs need no separate text service, formatter or `Containers`
+executor. After pagination close the session and keep borrowed fonts live
+for `Shipout` and glyph replay.
+
+Run the example from the module root with the [Gentium Plus fixtures](testdata/proof/README.md#supplied-group-proof).
+
+```sh
+go test ./compose -run '^ExampleKeepTogether$' -count=1 -v
+```
+
+The example replays each selection twice. It counts all lines on each
+page, including the surrounding HTML paragraphs.
+
+```text
+whole paragraphs [4 3 3]
+flowing body [4 5 2]
+```
+
+In the [three-frame comparison](testdata/proof/structured-document.svg),
+the flowing policy starts P3 in the narrow frame. Its last line starts
+with “installation” in the wide frame. See the [proof guide](testdata/proof/README.md#structured-warning-across-three-frames)
+to regenerate the image.
 
 ## Fill and carry exact remainders
 

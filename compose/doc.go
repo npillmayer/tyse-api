@@ -23,7 +23,7 @@
 //
 // Use [Compose], [HBox] and [VBox] to place finished boxes intact.
 //
-// # Place a box in a document
+// # Place content in a document
 //
 // Bind an empty static block in the main flow through pagelayout/content.LoadOptions.
 // ResolveBox supplies a fixed result. ResolveContainer accepts a declaration
@@ -34,6 +34,12 @@
 // Leave out services borrowing the active document session. Pass the execution
 // in pagelayout.PaginationConfig.Containers or in each content.FitRequest and
 // content.IntrinsicRequest for direct trials on the document fitter.
+//
+// Use [Paragraphs] and [KeepTogether] to declare groups of unprepared
+// paragraphs for pagelayout/content.NewStructure. Return the declaration
+// from content.LoadOptions.ResolveStructure. The document session prepares
+// these paragraphs alongside HTML text. They can span frames, subject to
+// their keeps, without a separate execution or text service.
 //
 // # Fill caller-supplied regions
 //

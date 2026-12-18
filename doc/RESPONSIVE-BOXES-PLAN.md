@@ -419,5 +419,8 @@ formatting. The fixed resolver and independent `BlockFlow` remain usable.
 Leave splitting, repeated headers in document bindings, extraction of
 nonempty HTML children, responsive secondary flows, page-dependent text,
 general continuous-layout APIs, new page policies, PDF changes and scripting
-for separate decisions. The next fragmentation stage must specify what
-becomes fixed after the first cut before it permits any responsive remainder.
+for separate decisions. For a warning that spans frames, the
+[structured content plan](STRUCTURED-CONTENT-PLAN.md) preserves the
+selected prefix and reflows the remaining paragraphs. The [runnable Go
+example](../compose/structure_example_test.go) uses `ResolveStructure`.
+The responsive formatter described here still delivers one complete box.

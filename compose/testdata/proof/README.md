@@ -189,3 +189,26 @@ Normal runs compare SVG bytes. To regenerate from the module root, run
 TYSE_API_RESPONSIVE_DOCUMENT_PROOF="$PWD/compose/testdata/proof/responsive-document.svg" go test ./internal/integration -run '^TestResponsiveDocumentProof$' -count=1
 rsvg-convert compose/testdata/proof/responsive-document.svg -o /tmp/responsive-document.png
 ```
+
+## Structured warning across three frames
+
+[Compare both break policies](structured-document.svg) in
+[`TestStructuredDocumentProof`](../../../internal/integration/structured_proof_test.go).
+One empty section receives a heading and three paragraphs through
+`ResolveStructure`. Both rows keep the heading with the first paragraph.
+In the top row, the final paragraph moves as a unit to frame three. In
+the bottom row it starts in frame two and resumes at “installation” in
+the wider frame. The white rectangles show the actual frame sizes.
+The [public Go example](../../structure_example_test.go) uses the same
+fonts and templates and counts the lines during two separate replays.
+
+The test compares both rows with the [reference layouts](../../../internal/integration/structured_document_test.go).
+It replays the selected pages after closing preparation, using the
+[pinned Gentium Plus faces](#supplied-group-proof) for glyph outlines.
+Ordinary runs compare the saved SVG byte for byte. To regenerate and
+inspect it from the `tyse-api` module root, run
+
+```sh
+TYSE_API_STRUCTURED_DOCUMENT_PROOF="$PWD/compose/testdata/proof/structured-document.svg" go test ./internal/integration -run '^TestStructuredDocumentProof$' -count=1
+rsvg-convert compose/testdata/proof/structured-document.svg -o /tmp/structured-document.png
+```

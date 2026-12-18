@@ -18,7 +18,6 @@ import (
 	"github.com/npillmayer/typography/render"
 	typestyle "github.com/npillmayer/typography/style"
 	"github.com/npillmayer/tyse-api/compose"
-	domdimen "github.com/npillmayer/w3c-dom/dimen"
 	"github.com/npillmayer/w3c-dom/style/textstyle"
 )
 
@@ -334,17 +333,7 @@ func groupCaptions(t *testing.T, s *compose.LayoutService, style textstyle.Style
 	var labels []layout.Placement
 	label := func(title string, x, y float32, size, weight int) {
 		t.Helper()
-		style.FontSize, style.Weight = domdimen.DU(size)*domdimen.PX, weight
-		c, err := s.PrepareText(t.Context(), compose.TextRequest{Text: title, Style: style,
-			Origin: compose.GeneratedOrigin{Name: "proof label"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := s.Layout(t.Context(), c, compose.LayoutRequest{Width: 400})
-		if err != nil {
-			t.Fatal(err)
-		}
-		labels = append(labels, layout.Placement{Box: out.Box(), X: x, Y: y})
+		labels = append(labels, proofLabel(t, s, style, title, x, y, size, weight))
 	}
 	label("Receiver", 26, 18, 24, 700)
 	label("HTML paragraph", 154, 18, 24, 700)

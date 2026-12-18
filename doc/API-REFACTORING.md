@@ -1,9 +1,9 @@
 # Refactoring the TySE extension API
 
-**Status · 15 December 2026.** The Go facade and both document bindings are in place.
+**Status · 18 December 2026.** The Go facade and three document bindings are in place.
 [`compose`](../compose/README.md) and [`flow`](../flow/README.md) now live in
-`tyse-api`. The paginator can [place and paint fixed and responsive boxes in an
-ordinary document](CUSTOM-BOXES.md). The rendering split and a hook for
+`tyse-api`. The paginator can [place fixed and responsive interiors and
+continue generated paragraphs across frames](CUSTOM-BOXES.md). The rendering split and a hook for
 alternative page arrangements remain separate proposals.
 
 The existing sibling module [`tyse`](../../tyse/README.md) is home to the
@@ -38,7 +38,8 @@ or a drawing target without importing either TySE module.
 | Measure a paragraph, compose a custom row or try a prefix | [`tyse-api/compose`](../compose/README.md) | `layout` checks geometry and exact cuts, `content` checks source associations, the facade checks callback scope and issued results |
 | Fill a separate FIFO of custom blocks | [`tyse-api/flow`](../flow/README.md) | The flow accepts a selection only against its original version |
 | Supply template constraints or filter templates | Existing `template.ConstraintLoader` and `pagelayout.TemplateEligibility` | Template loader and paginator respectively |
-| Reflow a warning between paragraphs | [`Container.DocumentBlock`](../compose/document_example_test.go) supplies `ResolveContainer` | Page trials borrow `PaginationConfig.Containers`. The selected page retains the finished box. |
+| Wrap an indivisible warning at the trial width | [`Container.DocumentBlock`](../compose/document_example_test.go) supplies `ResolveContainer` | Page trials borrow `PaginationConfig.Containers`. The selected page retains the finished box. |
+| Continue a warning across frames | [`compose.KeepTogether` and `compose.Paragraphs`](../compose/structure_example_test.go) build groups for `content.NewStructure` | `ResolveStructure` binds them to an ordinary block. The structural fitter enforces keeps and the paginator selects the break. |
 | Insert a fixed custom box between paragraphs | [`content.LoadOptions.ResolveBox`](../../pagelayout/content/load.go) binds the interior to its source element | CSS fits the wrapper. [`WalkPage`](../../pagelayout/paint/paint.go) visits the selected interior in reading order. |
 | Recolor text or suppress backgrounds | Existing `print.Transform` and `print.Rewrite` | `print` constructs a new logical page, the target checks renderability |
 | Export to another device | Implement `print.Target` | The destination validates each batch and owns device resources |
@@ -179,6 +180,29 @@ Keep source projection, preparation, continuations, detached output,
   point in document processing that consumes it. Keep native preparation and
   checkpoint checks wherever a prepared scope crosses the boundary.
 
+### Who owns generated paragraphs?
+
+The extension decides which text belongs in an empty host and which
+paragraphs must stay together. The [Go helpers](../compose/structure.go)
+copy their inputs into neutral group values. A client can also use
+`pagelayout/content` directly. [`NewStructure`](../../pagelayout/content/structure.go)
+checks text and style and owns an immutable declaration. Each binding
+gets fresh occurrence identities. The CSS builder creates ordinary
+paragraph descendants under the original block and the document session
+prepares them alongside HTML paragraphs.
+
+The [package diagram](../../pagelayout/doc/API.md#current-package-dependencies)
+shows why the import direction stays the same. The same three packages
+support two different choices about when to commit to geometry.
+
+| Document binding | What crosses the boundary | Commitment at a break |
+| --- | --- | --- |
+| `ResolveBox` or `ResolveContainer` | `RenderNode.Custom` becomes a `BoxCustom` leaf | Place the entire interior or defer it. Only a deferred responsive interior can be formatted again at another width. |
+| `ResolveStructure` | `RenderNode.Generated` becomes descendants of the host `BoxBlock` | Retain selected geometry, open containers and the exact paragraph checkpoint. Reflow the remaining text at the next width. |
+
+The second path needs no formatter, fragmenter or additional register.
+An observed byte offset cannot replace the fitter's continuation.
+
 ### Two distinct kinds of flow
 
 [BlockFlow](../flow/block_flow.go) holds a persistent register of
@@ -307,14 +331,16 @@ end-to-end TySE build.
    Keep `BlockFlow` as a convenience for callers managing their own regions.
 4. **Complete.** [Responsive document interiors](RESPONSIVE-BOXES-PLAN.md)
    reflow during ordinary page search. See the [two-width proof](../compose/testdata/proof/responsive-document.svg).
-5. Specify when the remainder becomes fixed before admitting declared cuts.
-   Consider a page arrangement hook only for a feature that needs it, such as
-   the anchored row above.
+5. **Complete.** [Structured content](STRUCTURED-CONTENT-PLAN.md) supports
+   breaks inside a generated document subtree. The [three-frame proof](../compose/testdata/proof/structured-document.svg)
+   compares whole paragraphs with a flowing body. Splitting finished
+   geometry in document flow remains outside this contract.
 6. Revisit the PDF binding and update direct application callers independently
    of the layout work.
 
 ## Decisions still open
 
+- Does a feature such as the anchored row justify a page arrangement hook?
 - Would moving the packing helpers out of the public CSS namespace improve usability
   enough to warrant another package?
 - What publication-wide behavior would justify `tyse-api/output` beyond direct use

@@ -4,8 +4,10 @@ Use [`content.LoadOptions.ResolveBox`](../../pagelayout/content/README.md#insert
 to place a finished, indivisible box between HTML paragraphs. The application
 chooses the element and supplies the contents. CSS sizes and decorates the
 wrapper. The ordinary paginator decides which frame receives it.
-For generated text that should wrap to the chosen width, use
-[`ResolveContainer`](#responsive-interiors) on the same kind of host.
+For generated text, decide whether the whole warning must travel together.
+Use [`ResolveContainer`](#responsive-interiors) for one complete formatted
+interior or [`ResolveStructure`](#structured-paragraphs) for paragraphs
+that can continue in the next frame.
 
 The [runnable loader example](../../pagelayout/content/resolve_box_example_test.go)
 shows the binding on its own. The [composition guide](../compose/README.md#place-a-box-in-a-document)
@@ -67,6 +69,41 @@ the same body occupies two lines at a 460 px frame width and three at
 See the [binding example](../compose/README.md#reflow-a-warning-in-a-document)
 and [verification plan](RESPONSIVE-BOXES-PLAN.md).
 
+## Structured paragraphs
+
+The [admonition example](../compose/structure_example_test.go) uses one
+empty `<section data-tyse-structure="backup"></section>`. Its resolver
+copies the section's text style, makes the heading bold and returns
+a `content.Structure`. The loader adds four paragraphs to the document
+without changing the original HTML. The section keeps its CSS paint and
+edges. The document session prepares all six groups together.
+
+```text
+main register
+    └── document root
+            ├── A
+            ├── section (BoxBlock)
+            │     ├── H   ┐
+            │     ├── P1  ┘ keep together
+            │     ├── P2
+            │     └── P3
+            └── B
+```
+
+In the [three-frame proof](../compose/testdata/proof/structured-document.svg),
+the first frame takes A, H and P1. The next frame is narrower. If P2 and
+P3 have separate keeps, only P2 fits there. With ordinary breaks, P2 and
+the first two lines of P3 fit. The last frame resumes P3 at “installation”
+and then takes B. The fitter retains the selected prefix, the paragraph
+checkpoint and the open section. It can reflow the suffix at the new
+width without repeating the heading, top padding or gap before P3.
+
+The selected section exposes ordinary `Children()`. There is no finished
+interior to split. `WalkPage` visits each selected paragraph and applies
+the section's opening and closing edges only on the corresponding fragments.
+See the [grouping choices](../compose/README.md#let-a-warning-span-frames)
+and [fitting rules](../../css-box-layout/doc/Fitting.md#paragraph-keeps).
+
 ## Where BlockFlow fits
 
 The two paths use the same CSS structural fitter. They answer different
@@ -97,8 +134,10 @@ resulting box from the resolver.
 1. **Bind the source element.** After routing, the [loader](../../pagelayout/doc/CONTENT-LOADING.md#fixed-box-bindings)
    visits participating main-tree elements in source order. The application
    can match an attribute on the copied `content.SourceInfo` and return
-   `box, true, nil`. A nil resolver or `false` with no error preserves
-   ordinary loading. Any error stops loading and returns no document.
+   `box, true, nil`. The loader tries `ResolveBox`, `ResolveContainer`
+   and `ResolveStructure` in order, skipping absent hooks. The first
+   match wins. If all decline, ordinary loading continues. Any error
+   stops loading and returns no document.
 2. **Fit in the document tree.** The loader sets `RenderNode.Custom` on
    the chosen element before normalization. The [structural fitter](../../css-box-layout/layout/fit_custom.go)
    accounts for preceding siblings and the wrapper's edges. [Frame trials](../../pagelayout/page_arrangements.go)
@@ -136,8 +175,9 @@ including the label, bar and count for each month, without repeating layout.
   node, a hidden child or a routed child makes the host nonempty. The
   [host rules](../../pagelayout/doc/CONTENT-LOADING.md#fixed-box-bindings)
   exclude inline, atomic, table and visibly marked list ancestry.
-- Put a forced break on an ordinary block around the host. For either
-  binding, `pagelayout.Plan` rejects a break on the host itself with
+- A structured section accepts `break-before:page` directly. For fixed
+  and responsive interiors put the break on an ordinary enclosing block.
+  `pagelayout.Plan` rejects a break on a `BoxCustom` host itself with
   `unsupported-break-location`. This [tested placement](../../pagelayout/plan_custom_test.go)
   starts a new span after the preceding paragraph.
 
@@ -157,21 +197,24 @@ including the label, bar and count for each month, without repeating layout.
   occurrences of one image box conflict. Two adjacent ranges of one
   paragraph can coexist. Only supported attachments can cross this boundary.
 - Responsive bindings reserve distinct, complete generated paragraphs.
-  The resolver receives no frame width or page context. Neither document
-  binding accepts declared cuts. Use [explicit custom entries](../compose/README.md#custom-block-flow)
-  for splitting in caller-managed regions.
-  Templates with content-height receivers have a [narrower source profile](../../pagelayout/doc/FRAME-CONSTRAINTS.md#supported-scope)
-  that excludes these custom blocks.
+  Resolvers receive no frame width or page context. Fixed and responsive
+  interiors cannot declare cuts in document flow. Use [explicit custom entries](../compose/README.md#custom-block-flow)
+  for splitting finished boxes in caller-managed regions.
+- Structured paragraphs each have one resolved style. The only grouping
+  rule is a hard keep. If no eligible frame can accommodate a keep, search
+  cannot complete the story. Use HTML for rich inline content or nesting.
+  The [content-height profile](../../pagelayout/doc/FRAME-CONSTRAINTS.md#supported-scope)
+  excludes all three bindings.
 - An image box carries caller-supplied data and dimensions. HTML `img`
   loading stays outside the source profile. The [docrender bindings](../../docrender/doc/PAINT.md#drawing-callbacks)
   leave `Image` for the application to implement.
 
 ## Subsequent work
 
-1. **Fragmentation.** Admit declared cuts. Carry the exact fixed remainder
-   and logical progress through the document continuation. Test resumption
-   at a different width, where composing the whole interior again could
-   duplicate or lose material.
+1. **Finished geometry.** Splitting a finished box in document flow remains
+   a separate proposal. A fixed remainder already has a width and line
+   breaks. It could be too wide for the next frame. The structured
+   paragraph path leaves the suffix available for fresh line breaking.
 2. **Advanced placement.** Consider anchored rows and generated secondary
    flows when a feature needs to compete for space outside ordinary source
    order. The paginator must validate anchor eligibility, refit affected

@@ -220,6 +220,10 @@ including the label, bar and count for each month, without repeating layout.
    order. The paginator must validate anchor eligibility, refit affected
    frames and compare placement with deferral.
 
-The [PDF adapter separation](API-REFACTORING.md#rendering) remains independent.
-Keep the Go binding in `pagelayout/content` expressed in terms of public
-`layout` and `content` types. Neither engine needs to import `tyse-api`.
+The [PDF adapter split](API-REFACTORING.md#rendering) is complete.
+Custom boxes follow the same selected-page walk with either
+[direct PDF callbacks](../../docrender/adapter/pagelayoutpdf/README.md) or
+[neutral callbacks](../../docrender/adapter/pagelayout/README.md). For
+the bookshop chart, the caller still supplies the `Image` callback that
+draws each bar. The document bindings use public `layout` and `content`
+types. Neither engine needs to import `tyse-api`.

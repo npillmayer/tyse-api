@@ -1,10 +1,12 @@
 # Refactoring the TySE extension API
 
-**Status · 18 December 2026.** The Go facade and three document bindings are in place.
+**Status · 19 December 2026.** All six [migration steps](#migration-status)
+are complete.
 [`compose`](../compose/README.md) and [`flow`](../flow/README.md) now live in
 `tyse-api`. The paginator can [place fixed and responsive interiors and
-continue generated paragraphs across frames](CUSTOM-BOXES.md). The rendering split and a hook for
-alternative page arrangements remain separate proposals.
+continue generated paragraphs across frames](CUSTOM-BOXES.md).
+The [neutral decoration adapter](#rendering) is independent of PDF and
+Folio. A hook for alternative page arrangements remains an open question.
 
 The existing sibling module [`tyse`](../../tyse/README.md) is home to the
 typesetter. [`cmd/tyse`](../../tyse/cmd/tyse/main.go) starts the CLI and
@@ -259,16 +261,22 @@ the batch against supported paints and fonts before committing resources. This
 guarantee stops at a batch. File publication remains the application's
 responsibility.
 
-The concrete coupling worth removing is
-[PDFDecorations](../../docrender/adapter/pagelayout/decorations.go). Keep a
-common conversion implementation and put the PDF-specific error translation in a
-separate adapter. A caller satisfied with neutral conversion errors can already use
-`Decorations(page)` since the PDF page implements `print.Target`. Preserve the
-specific binding if callers depend on its error classifications.
+Two public bindings share [one converter](../../docrender/adapter/internal/decoration/callbacks.go)
+for pages, frames, boxes and markers. The application chooses the binding
+and supplies both callbacks to the same walker.
 
-[TySE currently delivers directly](../../tyse/internal/typeset/render.go).
-[The experimental demo](../../tytui/demo/pdf.go) demonstrates capture, optional
-rewriting and replay. Let TySE select the path and supply page identity, filter
+- [TySE](../../tyse/internal/typeset/render.go) pairs
+  [`pagelayoutpdf.Decorations(page)`](../../docrender/adapter/pagelayoutpdf/README.md)
+  with `page.PaintFragmentGlyphs`. If two visible border colors prevent
+  conversion, callers can detect both `print.ErrUnsupported` and
+  `pdf.ErrUnsupported` before the page receives any part of that decoration.
+- [The demo](../../tytui/demo/pdf.go) pairs
+  [`pagelayout.Decorations(target)`](../../docrender/adapter/pagelayout/README.md)
+  with `typography.FragmentGlyphs(target)` for capture, optional rewriting
+  and replay. A PDF page can also serve as the target. In either case
+  the same conversion failure carries only `print.ErrUnsupported`.
+
+Let TySE select the path and supply page identity, filter
 order and resource lifetime. Use `print.Transform` directly for a simple filter.
 Introduce `tyse-api/output` only when there is job-level behavior to express.
 Capture retains fonts even for transparent glyphs so they can be recolored. Direct
@@ -295,7 +303,7 @@ examples describe possible future features.
 Both experiments ran in temporary copies. The measurements use the same dependency
 counting method as the production graph above.
 
-| Package or responsibility | Current count | Experimental count |
+| Package or responsibility | Original count | Experimental count |
 | --- | ---: | ---: |
 | `pagelayout/extension` moved to `tyse-api/compose` | 27 | 27 |
 | `BlockFlow` extracted from the root paginator into `tyse-api/flow` | 32 for the root package | 27 |
@@ -335,8 +343,33 @@ end-to-end TySE build.
    breaks inside a generated document subtree. The [three-frame proof](../compose/testdata/proof/structured-document.svg)
    compares whole paragraphs with a flowing body. Splitting finished
    geometry in document flow remains outside this contract.
-6. Revisit the PDF binding and update direct application callers independently
-   of the layout work.
+6. **Complete.** [The PDF adapter split](PDF-ADAPTER-PLAN.md#6-publish-and-verify-the-split)
+   moved direct rendering to `docrender/adapter/pagelayoutpdf` and migrated
+   TySE. [Existing PDF callers](../../docrender/adapter/pagelayoutpdf/README.md#migrate-an-existing-pdf-caller)
+   change the import and function name. Neutral callers keep their API.
+
+### Production measurements after the PDF split
+
+On 19 December 2026, the [standalone module checks](PDF-ADAPTER-PLAN.md#verification)
+used Go 1.27.4 with `GOWORK=off`. Counting nonstandard production
+dependencies, excluding each package itself, gave the following results.
+
+| Package in `docrender` | Before extraction | After migration |
+| --- | ---: | ---: |
+| `adapter/pagelayout` | 82 | 37 |
+| `adapter/pagelayoutpdf` | — | 83 |
+| `adapter/internal/decoration` | — | 36 |
+| `adapter/typography` | 34 | 34 |
+| `pdf` | 58 | 58 |
+| `print` | 1 | 1 |
+
+The [import tests](../../docrender/adapter/pagelayout/dependencies_test.go)
+keep PDF and Folio out of the neutral adapter and shared converter.
+The [two-page comparison](../../docrender/adapter/pagelayoutpdf/pdf_target_test.go)
+found the same drawing through direct PDF callbacks, neutral callbacks
+targeting PDF and unchanged capture followed by replay. The
+[TySE failure test](../../tyse/internal/typeset/render_test.go) also
+verified that a late decoration error preserves the existing output file.
 
 ## Decisions still open
 

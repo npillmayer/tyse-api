@@ -1,259 +1,300 @@
 # Integrating Go extensions into TySE
 
-**Stage B · Proposal for review · 19 December 2026.** The engines already
-accept Go callbacks. The next step is to let a user select extensions for
-one run of the [TySE executable](../../tyse/README.md). Start with a
-generated warning that can span pages. Then let the user print the same
-document with less background ink.
+**Stage B1 · Revised proposal for review · 19 December 2026.** An author
+should be able to mark an HTML element as an extension call and pass its
+**styled children as arguments**. The first design question is how to let
+an extension use those children while preserving their place in the
+document. We can decide the public Go API and CLI syntax once we have
+tested that idea.
 
-The two examples ask different questions. **What belongs in the document?**
-The answer can change line and page breaks. **How should the selected
-pages look on paper?** By then the positions and breaks are fixed. TySE
-can support both decisions while keeping the extensions independent.
+Two examples guide the design. They share an authoring convention but
+need different services at different times.
 
-## One document, four runs
+| Extension | Arguments | When it runs | Result |
+| --- | --- | --- | --- |
+| [Admonition](#the-admonition) | Title and styled paragraphs | Once per occurrence during document construction | A generated heading kept with the first authored paragraph, followed by flowing text |
+| [Columns formatter](#the-columns-formatter) | Gap and two styled blocks | During measurement and layout, possibly at several widths | One indivisible row of finished child boxes for each composition trial |
 
-Imagine a maintenance guide with a placeholder for backup instructions.
+[Stage B2](OUTPUT-EXTENSIONS.md) is deferred. This note covers B1 only.
+
+## The admonition
+
+A maintenance guide contains a warning about a particular file. The
+author knows the filename and the instructions. The extension supplies
+the presentation shared by all such warnings.
 
 ```html
 <p>Before updating the catalogue, check the following.</p>
-<section class="warning" data-tyse-structure="backup"></section>
+<section data-tyse="admonition" class="warning" data-title="Warning">
+    <p>Save a copy of <strong>catalogue.db</strong> before replacing it.</p>
+    <p>Store the backup on a separate device.</p>
+</section>
 <p>Continue when the copy is complete.</p>
 ```
 
-The proposed `admonition` extension recognizes this particular section.
-The HTML attribute is a convention of the example. It has no built-in
-meaning to the loader. The proposed `printer-friendly` extension works
-on drawing operations throughout the publication.
-
-| Extensions selected for this run | Expected result |
-| --- | --- |
-| None | Ordinary HTML and CSS. The section stays empty and its CSS decoration still applies. |
-| `admonition` | TySE inserts the warning. Its heading stays with the first paragraph. The rest can continue into another frame. |
-| `printer-friendly` | The ordinary document keeps its page breaks. Background fills disappear and opaque text and list markers become black. |
-| Both | The warning occupies exactly the same space as in the admonition-only run. The print policy applies to it and the surrounding text alike. |
-
-One possible command for the combined run is shown below. The extension
-names, flag and example inputs are illustrative. Today's CLI accepts
-neither extension.
-
-```sh
-tyse --html catalogue.html --template pages.html --fonts fonts.yaml \
-    --extension admonition --extension printer-friendly \
-    --output catalogue-print.pdf
-```
-
-The test document should deliberately leave room for the heading alone
-at the foot of a frame. With the admonition enabled, both the heading
-and first paragraph must move on. Enabling the print policy must leave
-that decision intact, even though the colored background disappears.
-This is the most useful comparison to make when reviewing the PDFs.
-
-## Where the application fits
-
-The [API refactoring](API-REFACTORING.md#migration-status) established
-reusable Go packages and [Stage A](PDF-ADAPTER-PLAN.md) separated the
-PDF binding. Today [TySE's module](../../tyse/go.mod) has no dependency
-on `tyse-api`. Its [renderer](../../tyse/internal/typeset/render.go)
-loads the document without extension resolvers and paints selected pages
-directly into PDF.
-
-Stage B would introduce two places where a job can supply callbacks.
-The arrows show the order of work during a render.
+The proposed extension generates a heading from `data-title`, using the
+section's text style with a heavier weight. It asks the engine to keep
+that heading with the first paragraph. The section keeps its CSS border,
+background and padding. The authored paragraphs keep their own styles,
+including the emphasis on the filename.
 
 ```text
-Manual files or verified publication + page templates
-                       │
-                       ▼
-             Load styled content  ◄── B1 · ResolveStructure
-                       │
-                       ▼
-           Prepare, fit and paginate
-                       │
-                       ▼
-          Close preparation and deliver
-             each frozen page in order
-                       │
-              Output transforms?
-           ┌── No ─────┴──── Yes ───┐
-           ▼                        ▼
-    Direct PDF callbacks      Capture drawing
-           │                        │
-           │                        ▼
-           │                  Rewrite page  ◄── B2 · print.Transform
-           │                        │
-           │                        ▼
-           │                   Replay to PDF
-           └───────────┬────────────┘
-                       ▼
-           Serialize the complete PDF
-             and publish on success
+section.warning
+    ├── Warning                        generated heading  ┐
+    ├── Save a copy of catalogue.db …  authored paragraph ┘ keep together
+    └── Store the backup …             authored paragraph   may split
 ```
 
-An **extension** is a named feature the user selects. A **contribution**
-is a typed callback it supplies to one stage. A feature could supply
-several callbacks. Each stage asks only for the ones it can use. Even
-if the user lists the print policy first, content generation always
-precedes painting.
+This is a **content transformation**. Its result describes reading order
+and permitted breaks. The extension can make these decisions before it
+knows the frame width. The document session prepares the heading and body
+together. The fitter can wrap the opening but must place all of it in one
+frame. Later text can continue at a different width.
 
-| Owner | Responsibility |
-| --- | --- |
-| `tyse` | Choose extensions for the job, bind callbacks, supply services, report errors and publish output. |
-| Extension author | Decide which elements to handle, what to generate or how to change drawing. |
-| `tyse-api/compose` | Provide reusable Go helpers for declaring and composing content. |
-| `pagelayout` and `css-box-layout` | Validate the host and content, fit paragraphs, enforce keeps, select pages and deliver the selected geometry. |
-| `docrender` | Convert drawing, capture and rewrite immutable pages, validate PDF operations and serialize the document. |
+A useful first proof leaves room for the heading alone at the foot of a
+frame. The heading and first paragraph must move together. Make the second
+paragraph long enough to continue into a narrower frame. Check that the
+filename retains its styling and source range and that the following
+paragraph appears exactly once, after the warning.
 
-Initially the executable would contain a small explicit set of Go
-extensions. A possible home for their implementations and selection by
-name is `tyse/internal/extensions`. The [CLI](../../tyse/internal/cli/cli.go)
-would pass the requested names to [`internal/typeset`](../../tyse/internal/typeset/README.md),
-which would connect the resulting callbacks to each render. The extension
-implementations would use public library APIs. Neither the engines nor
-`tyse-api` would import the application.
+### What changes from the earlier example?
 
-This would let users choose features compiled into their copy of TySE.
-Adding a new Go implementation would still require building the executable.
-The internal selection mechanism can evolve as we learn what extension
-authors need.
+The [existing example](../compose/structure_example_test.go) uses an empty
+`<section data-tyse-structure="backup"></section>`. Its resolver supplies
+**all** the paragraphs. The [three-frame proof](../compose/testdata/proof/structured-document.svg)
+demonstrates keeps and continuation for that case.
 
-## B1 · Generate the admonition during loading
+Here only the heading is new. The first body paragraph still belongs to
+the author. Copying its text into a new [`compose.Paragraph`](../compose/structure.go)
+would give it a generated identity and a single text style. It would lose
+the original association between the filename, its emphasis and the
+source bytes.
 
-Start with the [existing Go example](../compose/structure_example_test.go).
-It already demonstrates the [warning across three frames](../compose/testdata/proof/structured-document.svg).
-The next test is a finished PDF from TySE using its own input handling,
-fonts, page templates and publication code.
+We need a way to combine a generated paragraph with references to
+existing children and keep the first two paragraphs together.
+The engine would check the references and
+retain the original children in the document. The existing
+[`content.Structure`](../../pagelayout/content/structure.go) describes
+generated paragraphs only. Its [binding](../../pagelayout/content/structure_binding.go)
+and the [fitter's keep checks](../../css-box-layout/layout/fit_snapshot.go)
+both assume a particular generated paragraph structure.
 
-1. Both manual and prepared-project inputs converge in
-   [`renderLoaded`](../../tyse/internal/typeset/render.go). Just before
-   `content.Load`, install the selected resolver on a copy of the
-   [content options](../../tyse/internal/typeset/inputs.go). Preserve
-   source names and stylesheet order.
-2. The resolver examines the copied `content.SourceInfo`. It declines
-   unrelated elements. For the matching section, it uses the host's
-   resolved text style, requests a bold heading and supplies four
-   paragraphs. The backup instructions are fixture text for this proof.
-3. The extension returns a [`content.Structure`](../../pagelayout/content/structure.go).
-   The loader checks that the host is an empty static block in normal
-   main flow. Even a whitespace text node counts as a child. The section
-   keeps its source identity, padding, border and background.
-4. The document session prepares the generated text alongside the HTML
-   paragraphs. The paginator chooses where to break. TySE paints the
-   selected fragments through its existing page walker.
+## The columns formatter
 
-The extension's entire break policy fits in the following declaration,
-given a heading and three body paragraphs of type `compose.Paragraph`.
+Here the author supplies two blocks. Each should retain its own internal
+paragraphs, inline styles and source associations.
 
-```go
-return content.NewStructure(
-    compose.KeepTogether(heading, first),
-    compose.Paragraphs(second, third),
-)
+```html
+<div data-tyse="columns" data-gap="12">
+    <div><p>Save the original catalogue.</p></div>
+    <div><p>Verify the copy before installing the update.</p></div>
+</div>
 ```
 
-The opening can wrap, but all its lines must fit in one frame. Later
-paragraphs can break across frames and reflow at the next width. If no
-eligible frame can take the opening, TySE must report incomplete pagination.
+For the first experiment, take two ordinary auto-width blocks with zero
+margins, borders and padding. Interpret the gap in CSS pixels. Divide the
+remaining content width equally, lay out the two children independently
+and align their tops. The taller result determines the height of the row.
 
-This is a good first integration because it needs no separate text service,
-formatter execution or drawing callback. A [responsive interior](CUSTOM-BOXES.md#responsive-interiors)
-would also require TySE to manage a formatter during layout trials.
+| Host content width | Left child | Gap | Right child |
+| ---: | ---: | ---: | ---: |
+| 412 px | 200 px | 12 px | 200 px |
+| 272 px | 130 px | 12 px | 130 px |
+
+This is **container formatting**. At loading time TySE can identify the
+formatter and its arguments. During layout the engine may ask for intrinsic
+measurements and try several widths. Each composition returns one finished
+interior box for the width offered. CSS owns the surrounding host and
+its edges. Start with an indivisible row. If it does not fit, the paginator
+can defer it and try again at the next frame's width.
+
+The first proof should force that deferral. Verify that both children
+wrap at their new widths and that only the selected row appears on the
+page. No trial may consume a child or leave an extra copy in ordinary
+vertical flow.
+
+### What can we reuse?
+
+[`compose.ComposeRequest`](../compose/hooks.go) already supplies
+`Items []Content`, `ContentWidth` and scoped services. A formatter can
+request layout of each item and assemble the results with
+[`HSpace` and `HBox`](../compose/box.go). A [real-font test](../internal/integration/hook_test.go)
+does this for an HTML block and a generated caption in a caller-managed
+composition.
+
+The missing step is to do it for **the host's own children during
+pagination**. Today's [responsive document binding](../../pagelayout/content/container.go)
+accepts whole, independently generated paragraphs. The document fitter
+holds its preparation session during callbacks. A composition service
+that tries to use that session again encounters
+[`content.ErrSessionBusy`](../../pagelayout/doc/API.md#responsive-boxes-in-document-flow).
+We need a way for the engine to authorize measurement and layout of just
+these child scopes during a trial, while retaining control of the parent.
+
+The row tests one idea behind a flex layout extension. Full CSS Flexbox
+also needs property validation, flex item generation and sizing rules.
+The [current CSS profile](../../pagelayout/doc/CONTENT-LOADING.md#supported-html-and-css)
+checks display values before the extension resolvers run. The example
+uses ordinary blocks and an explicit marker. See the [flex formatting
+discussion](../../pagelayout/doc/API.md#container-formatting-and-page-arrangements).
+
+## How a name reaches a Go implementation
+
+Today [TySE](../../tyse/go.mod) has no dependency on `tyse-api` and
+its [CLI](../../tyse/internal/cli/cli.go) has no extension selection.
+The proposal combines a naming convention in HTML with explicit
+registration in the application.
+
+| Decision | Proposed owner | Example |
+| --- | --- | --- |
+| Register an available implementation | The Go application | Associate `columns` with a formatter compiled into TySE. |
+| Enable an extension | The typesetting job | Make `columns` available for this publication. |
+| Invoke it at a particular place | The document author | Mark a `div` with `data-tyse="columns"` and supply two children. |
+
+The marker names the feature. An author could keep the same markup if
+the implementation of `admonition` later changed. The extension interprets
+its parameters, such as `data-title` or `data-gap`. CSS classes remain
+available for ordinary styling.
+
+For the first experiment, use one name per marked element and one
+implementation per enabled name. Resolve the name directly. Two
+occurrences of the same name have separate arguments and source identities.
+Reject ambiguous registrations and unknown names explicitly requested
+by a job. Keep the selection local to the job and avoid mutable global
+registration through Go `init` functions.
+
+The spelling `data-tyse` is a proposal. We still need to decide what
+happens when a document names an unavailable extension. Ordinary HTML
+processing would preserve the warning text and stack the columns. A
+diagnostic would help catch misspellings. An explicit fallback policy
+could distinguish optional enhancements from required typesetting
+instructions. A later selector mapping might also associate existing
+markup such as `section.warning` with an implementation.
+
+## What the arguments mean
+
+An invocation has three parts. The **host** supplies identity, attributes
+and resolved style context. **Parameters** carry extension-specific values.
+**Content** supplies the ordered material enclosed by the host. A call
+can also have no content arguments. Keep the existing
+[empty-host bindings](CUSTOM-BOXES.md) for extensions that generate
+everything themselves.
+
+The distinction between recognizing a call and executing it matters.
+The arrows below follow the proposed document workflow.
+
+```text
+Parse HTML, resolve CSS and partition flows
+                  │
+                  ▼
+Recognize the marked host and associate its children
+                  │
+                  ├── Admonition declares the heading and keep
+                  ├── TySE binds the columns formatter for later trials
+                  ▼
+Normalize and prepare the document
+                  │
+                  ▼
+Measure, fit and paginate
+                  ├── Admonition follows ordinary paragraph fitting
+                  ├── The columns formatter measures and arranges its items
+                  ▼
+Deliver the selected pages through TySE's existing renderer
+```
+
+| Stage | What an extension needs | What exists today |
+| --- | --- | --- |
+| Recognition | Host facts and named parameters | [`content.SourceInfo`](../../pagelayout/content/document.go) contains copied attributes, text style and child IDs. The IDs alone give no access to the child material. |
+| Transformation | Read-only references to participating styled children, usable in a declaration | The [loader](../../pagelayout/content/resolve_box.go) requires an empty host for each existing binding. Mixed authored and generated content needs a new contract. |
+| Formatting | Prepared children, constraints and services scoped to the current trial | [`compose.Content`](../compose/content.go) and [`Item.Content()`](../compose/items.go) support prepared scopes. Their use inside a document formatter needs the integration described above. |
+
+A value such as `styled.Text` can represent the style runs of a paragraph.
+An entire block can contain several paragraphs and nested boxes.
+For an authored block, [`compose.NewContent`](../compose/content.go)
+requires a prepared document, which is unavailable during loading.
+A common calling convention can expose different operations at each stage.
+
+### Which children count?
+
+[Source children and layout items](../../pagelayout/doc/CONTENT-LOADING.md#from-html-to-unsized-boxes)
+can differ. CSS can suppress a child, routing can assign a subtree to
+another flow, and normalization can group inline runs or introduce
+anonymous blocks. Even the indentation in the examples creates source
+text nodes. `Content.Items()` enumerates normalized items.
+
+For the first proof, use direct participating block children in main flow.
+Let the engine account for collapsible indentation and verify the mapping
+from the author's blocks to layout items. Preserve inline markup inside
+each paragraph. Report unsupported mixtures explicitly. A child routed
+to another flow must remain there and cannot also be a main-flow argument.
+
+## Ownership and acceptance
+
+**The engine must account for each required child exactly once.** For
+these examples, retain source order. The admonition adds a fresh heading
+and keeps the original paragraphs. The formatter places each complete
+child once in its interior. In both cases the host keeps its CSS decoration
+and position between the surrounding paragraphs.
+
+The engine checks that the children belong to this invocation. The
+composition service checks that the formatter used layout results
+issued for the current trial. Reject omissions,
+duplicates and foreign results. Preserve source ranges, anchors and
+break obligations, or report unsupported cases explicitly. A finished
+box alone cannot [advance a parent or construct its remainder](../../pagelayout/doc/API.md#deriving-a-parent-selection-from-child-selections).
 An independent [`BlockFlow`](CUSTOM-BOXES.md#where-blockflow-fits) would
-leave the caller responsible for placing a separate queue. Here the
-warning belongs between two paragraphs in the main document.
+put the caller in charge of a separate queue. Both examples belong in
+ordinary document flow.
 
-## B2 · Change drawing after page selection
+Keep the [existing module boundaries](API-REFACTORING.md#recommendation).
 
-With no output transforms, keep [direct PDF delivery](../../docrender/adapter/pagelayoutpdf/README.md),
-including when a content extension is active. With transforms, process
-one selected page at a time.
+- `tyse` selects Go implementations, supplies job services and manages
+  diagnostics, resource lifetimes and publication. A possible home for
+  compiled-in extensions is `tyse/internal/extensions`.
+- `tyse-api/compose` offers extension authors checked operations on
+  content and finished boxes. Introduce new public helpers only once
+  the two examples establish which operations belong together.
+- `pagelayout/content` owns the association with the source document,
+  preparation and coverage checks. `css-box-layout` owns normalization,
+  geometry and fitting. The paginator compares alternatives and freezes
+  selections. The engines remain independent of both TySE modules.
 
-1. Use [`print.CapturePage`](../../docrender/print/README.md#capture-a-complete-page)
-   and bind both [neutral callbacks](../../docrender/adapter/pagelayout/README.md)
-   to its temporary target. Walk the selected page once.
-2. Apply [`print.Rewrite`](../../docrender/print/rewrite.go) for each
-   selected transform in order. A transform sees one operation at a
-   time. It can emit, replace or omit that operation. Each pass produces
-   the immutable page used by the next pass. A failed pass stops delivery.
-3. Create a PDF page using the captured dimensions in big points and
-   [replay](../../docrender/print/replay.go) the final drawing as one batch.
-   Continue with the next selected page.
+## Recommended sequence for B1
 
-For the first policy, use [paint roles](../../docrender/doc/API.md#roles-and-producer-decisions)
-to distinguish a square bullet, a border strip and a background.
-All three can be rectangles.
+1. **Invocation.** Exercise the two named calls on ordinary HTML. Agree
+   how a job enables each name and how unknown names are diagnosed.
+2. **Content arguments.** Trace the authored children through styling,
+   routing, normalization and preparation. Establish which identities
+   and styles each callback can inspect and which operations it can request.
+3. **Content transformation.** Prove the admonition first. Test the
+   generated heading and its keep with an authored, mixed-style paragraph.
+4. **Container formatting.** Prove the two-child row at two widths.
+   Resolve the document session and child layout questions before
+   generalizing the formatter interface.
+5. **Document integration.** Check source coverage, deferral, continuation
+   and painting in surrounding text, including failure cases. Keep the
+   existing empty-host examples working.
+6. **Application integration.** Connect the proven bindings to
+   [TySE's renderer](../../tyse/internal/typeset/render.go). Both manual
+   files and [prepared publications](../../tyse/doc/PREPARED-PROJECT.md)
+   should use the same job selection. Preserve stylesheet order and the
+   version 1 descriptor. Verify both examples in PDFs from the executable.
 
-| Drawing operation | Proposed printer-friendly treatment |
-| --- | --- |
-| Page, frame or box background fill | Omit it. |
-| Opaque text or geometric list marker | Use `WithColor` to replace the ink with opaque black. |
-| Transparent or partially transparent text or marker | Preserve the original paint. Invisible text stays invisible. PDF validation still rejects partial alpha. |
-| Border or other drawing | Pass it through unchanged. |
+On failure or cancellation, release job resources, preserve the cause
+and add the extension name and source location where available. Keep
+borrowed fonts alive through painting after preparation closes. Preserve
+[TySE's publication guarantee](../../tyse/internal/typeset/output.go).
+A failed render returns no bytes and a zero summary, leaves the previous
+file intact and cannot affect a subsequent job.
 
-The [demo](../../tytui/demo/pdf.go) illustrates the delivery sequence.
-TySE can implement its own policy without depending on the demo. This
-policy affects every matching operation. A paint role alone cannot
-identify the warning's HTML element.
+## Questions to revisit
 
-The choice of delivery path has observable consequences. Direct PDF
-painting skips transparent glyphs. Capture retains their fonts for possible
-recoloring. A decoration conversion failure during neutral capture carries
-the print error category, while the direct binding also supplies a PDF
-category. Keep the [Stage A guarantees](PDF-ADAPTER-PLAN.md#error-matrix)
-for the default path and test failures on each path separately.
-
-## Rules for one job
-
-These are proposed defaults for evaluating the two examples.
-
-- **Selection.** Start each job with an explicit, ordered selection.
-  An empty selection preserves today's behavior. Reject unknown or
-  duplicate names before rendering. Keep mutable state local to the job.
-  Use the same options for both input modes and leave the
-  [version 1 project descriptor](../../tyse/doc/PREPARED-PROJECT.md) unchanged.
-- **Resolution.** Try structure resolvers in selection order, giving
-  each an independent copy of the source facts. The first match wins.
-  An error stops loading. If all decline, ordinary processing continues.
-  Future fixed and responsive bindings must respect the loader's
-  [existing precedence](../../pagelayout/content/load.go).
-- **Lifetime.** Close preparation before delivery and keep borrowed
-  fonts usable through painting. Capture targets and rewrite emitters
-  expire with their callbacks. Release job resources on success, failure
-  and cancellation. Complete any cleanup that can fail before publishing.
-- **Diagnostics and publication.** Preserve underlying errors and add
-  the extension name and source or page context where available. A late
-  failure returns no PDF bytes and a zero summary. Keep the existing
-  [file protection](../../tyse/internal/typeset/output.go) even if earlier
-  pages have already been drawn.
-
-## How to decide whether to go further
-
-**Review B1 on its own first.** Run the example through both input modes.
-Check that the heading travels with the first paragraph, the warning
-continues correctly and the surrounding text and CSS decoration appear
-in the right places. A rejected host or an opening too tall for any frame
-must leave an existing destination intact. A subsequent run without the
-extension should behave just like a fresh invocation.
-
-**Then compare all four runs.** For each pair that differs only in the
-print policy, compare page sizes, glyph positions, drawing order and the
-surviving borders. Check the intended paint changes independently. A
-transform that fails on a later page should identify the failing extension
-and page and leave the previous file intact.
-
-Three design questions are worth revisiting after these experiments.
-
-1. **What should authors configure?** The empty section and fixed backup
-   text make a reproducible example. A general admonition needs a source
-   for its text and a decision about what readers see when the extension
-   is disabled. Ordinary HTML may already be sufficient for many warnings.
-2. **When would `tyse-api/output` earn a place?** The printer-friendly
-   policy uses `print.Transform` directly. A policy that depends on the
-   selected template, chapter or page number could justify a reusable
-   description of publication context. A footer that changes the space
-   available to body text still belongs in pagination.
-3. **Which contracts should become public?** A future Starlark adapter
-   could supply the same typed contributions. First establish which
-   values an author needs, what can be retained and how failures cross
-   each callback boundary. Keep scripting, dynamic loading, a general
-   configuration language and new layout hooks outside Stage B.
+- **Nesting.** Could a column contain an admonition? The natural test is
+  whether the outer formatter can lay out the transformed child without
+  knowing how the inner extension works.
+- **Editing children.** What additional rules would allow omission,
+  reordering or intentional repetition? A second occurrence needs a
+  decision about source identity and anchors.
+- **Public API.** Which parts of the invocation should an extension author
+  see in Go? Which values can be retained? A future Starlark adapter could
+  use the same boundaries once we have answers from both examples.

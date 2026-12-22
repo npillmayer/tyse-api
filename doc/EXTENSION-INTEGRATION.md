@@ -1,21 +1,87 @@
 # Integrating Go extensions into TySE
 
-**Stage B1 · Revised proposal for review · 19 December 2026.** An author
-should be able to mark an HTML element as an extension call and pass its
-**styled children as arguments**. The first design question is how to let
-an extension use those children while preserving their place in the
-document. We can decide the public Go API and CLI syntax once we have
-tested that idea.
+**Stage B1 · Revised proposal for review.** An author marks an HTML
+element as an extension call. TySE supplies the participating children
+as prepared `compose.Content` values. The extension combines them into
+**one new `Content` value for the element's interior**. The host retains
+its place in the document and its CSS decoration.
 
-Two examples guide the design. They share an authoring convention but
-need different services at different times.
+| Extension | Result constructed once per occurrence | What happens when the frame changes |
+| --- | --- | --- |
+| [Admonition](#the-admonition) | A sequence with a generated heading kept together with the first authored paragraph | The fitter wraps the text, respects the keep and can continue later paragraphs in another frame. |
+| [Columns formatter](#the-columns-formatter) | A responsive container with two authored blocks and a gap | The formatter lays out both children at the offered width and returns one indivisible row for that trial. |
 
-| Extension | Arguments | When it runs | Result |
-| --- | --- | --- | --- |
-| [Admonition](#the-admonition) | Title and styled paragraphs | Once per occurrence during document construction | A generated heading kept with the first authored paragraph, followed by flowing text |
-| [Columns formatter](#the-columns-formatter) | Gap and two styled blocks | During measurement and layout, possibly at several widths | One indivisible row of finished child boxes for each composition trial |
+The design combines **declarative composition** for reading order and
+page breaks with **user-defined formatters** for spatial arrangements.
+The [implementation milestones](#recommended-sequence-for-b1) test each
+part separately before placing an admonition inside a column.
+[Stage B2](OUTPUT-EXTENSIONS.md) remains deferred.
 
-[Stage B2](OUTPUT-EXTENSIONS.md) is deferred. This note covers B1 only.
+## Composing prepared content
+
+A [prepared paragraph](../../pagelayout/doc/API.md#content-and-boxes)
+already has its styles, fonts and base shaping. Its line breaks are still
+undecided. The admonition can keep it with a heading and the columns
+formatter can give it a narrower line measure. Both can work with the
+same immutable [`Content`](../compose/content.go).
+
+| Operation | Inputs → result | Example |
+| --- | --- | --- |
+| Logical composition | `Content… → Content` | Describe reading order, a keep or a deferred arrangement. |
+| Layout | `Content × constraints → Box` | Lay out a child at the width of one column. A partial fit also needs an exact remainder. |
+| Geometric composition | `Box… → Box` | Pack finished children with [`HBox` or `VBox`](../compose/box.go). |
+
+### What must the engine understand?
+
+The fitter needs to know **where it may break**. An extension can decide
+**how to arrange the children** of an indivisible interior.
+
+The following operations are proposals, shown in pseudocode. All three
+return `Content` without choosing a width.
+
+| Operation | What the result describes | Who acts on it |
+| --- | --- | --- |
+| `Sequence(a, b, …)` | An ordered group of blocks with their paragraph boundaries, styles and break constraints intact. | The structural fitter considers ordinary legal breaks. |
+| `Keep(a, b, …)` | A sequence that must fit wholly in one frame. Lines may wrap. | The fitter excludes every break within and between the members. |
+| `Arrange(formatter, a, b, …)` | Ordered children and a reference to a user-defined formatter. | The formatter lays out the interior at the requested width. The paginator can place or defer the whole result. |
+
+`Sequence` and `Keep` are declarative. The fitter can inspect the
+constraints, offer alternative breaks and resume inside a paragraph.
+Grouping a sequence adds no CSS wrapper or spacing. A finished `VBox`
+already fixes the lines inside each child, even if it admits cuts between
+children. See the [worked comparison](CONTENT-IN-CONTENT.md).
+
+`Arrange` records which procedure to call later. The engine knows one
+formatter protocol. Extensions can implement as many arrangements as
+they need without adding an enum case to the engine. B1 keeps each
+arranged interior in one frame. Reflow across frames would require a
+way to describe legal breaks and resume at a new width. Cuts between
+finished child boxes cannot resume a paragraph at a new line measure.
+
+### Lessons from Typst
+
+The [composition examples](Typst-Content-Composition.md) and the
+[account of realization and layout](typst-language-and-extensibility.md)
+suggest three useful rules for TySE.
+
+1. **Make results usable as arguments.** A helper can return a complete
+   warning and another helper can place it in a column. For distinct
+   inputs, `Sequence(Sequence(a, b), c)` and `Sequence(a, Sequence(b, c))`
+   should have the same reading order and legal breaks. This freedom to
+   regroup stops at a keep, a styled host or a formatter boundary.
+2. **Carry the arrangement rule with the content.** Typst's `stack` and
+   `grid` describe how children belong together. In TySE, “place these
+   side by side, equally wide, 12 px apart” fixes the rule while leaving
+   the paragraphs fluid. Each trial freezes one possible row into a box.
+3. **Favor construction over general tree editing.** A producer can
+   surround a paragraph with other content and preserve its style runs
+   without reconstructing the paragraph.
+
+Typst can compose text before shaping. B1 can leave that work to the
+engine and keep khipu private. Changing fonts or merging paragraphs
+would involve editing styled text and preparing it again. Inserting a
+page number into a running header raises a separate question about
+[placement-dependent text](../../pagelayout/doc/API.md#semantic-content-transformation-and-context).
 
 ## The admonition
 
@@ -27,35 +93,48 @@ the presentation shared by all such warnings.
 <p>Before updating the catalogue, check the following.</p>
 <section data-tyse="admonition" class="warning" data-title="Warning">
     <p>Save a copy of <strong>catalogue.db</strong> before replacing it.</p>
+    <p>Verify that the backup can be opened.</p>
     <p>Store the backup on a separate device.</p>
 </section>
 <p>Continue when the copy is complete.</p>
 ```
 
-The proposed extension generates a heading from `data-title`, using the
-section's text style with a heavier weight. It asks the engine to keep
-that heading with the first paragraph. The section keeps its CSS border,
-background and padding. The authored paragraphs keep their own styles,
-including the emphasis on the filename.
+The producer receives three authored paragraphs, `P1`, `P2` and `P3`.
+Only the heading `H` needs new text preparation. Give it the title from
+`data-title`, a heavier weight derived from the section's text style
+and a fresh generated origin.
 
 ```text
-section.warning
-    ├── Warning                        generated heading  ┐
-    ├── Save a copy of catalogue.db …  authored paragraph ┘ keep together
-    └── Store the backup …             authored paragraph   may split
+H       = PrepareText("Warning", headingStyle, generatedOrigin)
+opening = Keep(H, P1)
+warning = Sequence(opening, P2, P3)
 ```
 
-This is a **content transformation**. Its result describes reading order
-and permitted breaks. The extension can make these decisions before it
-knows the frame width. The document session prepares the heading and body
-together. The fitter can wrap the opening but must place all of it in one
-frame. Later text can continue at a different width.
+The existing [`ContentProducer`](../compose/hooks.go) receives
+`Inputs []Content`, string parameters and a scoped `Services.PrepareText`
+operation. It returns `(Content, error)`. Try offering `Keep` and `Sequence`
+through the same services so they can check the inputs. The admonition
+requires at least one body paragraph.
 
-A useful first proof leaves room for the heading alone at the foot of a
-frame. The heading and first paragraph must move together. Make the second
-paragraph long enough to continue into a narrower frame. Check that the
-filename retains its styling and source range and that the following
-paragraph appears exactly once, after the warning.
+### What the fitter sees
+
+Suppose the heading needs 24 px and the first paragraph 48 px at the
+current width. Lengthen `P2` to force a continuation. Here is one
+possible layout, measuring space inside the host.
+
+| Frame | Fit decision | Material still to place |
+| --- | --- | --- |
+| 1, with 50 px left | Defer the entire 72 px opening. | The original warning |
+| 2 | Place the opening and the first few lines of `P2`. | The exact remainder of `P2`, then `P3` |
+| 3, narrower | Reflow the rest of `P2`, place `P3` and close the section. | The following document text |
+
+As with [`Selection.Rest()`](../compose/content.go), the engine remembers
+exactly where to resume inside `P2`. It also knows that the section has
+already opened and still needs its closing edge. The producer runs once.
+Check that the heading appears once, the filename retains its emphasis
+and source range, and the following paragraph appears once after the
+warning. If no frame can hold the opening, report the failure and
+preserve the keep.
 
 ### What changes from the earlier example?
 
@@ -64,25 +143,18 @@ The [existing example](../compose/structure_example_test.go) uses an empty
 **all** the paragraphs. The [three-frame proof](../compose/testdata/proof/structured-document.svg)
 demonstrates keeps and continuation for that case.
 
-Here only the heading is new. The first body paragraph still belongs to
-the author. Copying its text into a new [`compose.Paragraph`](../compose/structure.go)
-would give it a generated identity and a single text style. It would lose
-the original association between the filename, its emphasis and the
-source bytes.
-
-We need a way to combine a generated paragraph with references to
-existing children and keep the first two paragraphs together.
-The engine would check the references and
-retain the original children in the document. The existing
-[`content.Structure`](../../pagelayout/content/structure.go) describes
-generated paragraphs only. Its [binding](../../pagelayout/content/structure_binding.go)
-and the [fitter's keep checks](../../css-box-layout/layout/fit_snapshot.go)
-both assume a particular generated paragraph structure.
+[`Paragraphs` and `KeepTogether`](../compose/structure.go) group
+unprepared declarations for [`content.Structure`](../../pagelayout/content/structure.go).
+Copying `P1` into such a declaration would give it a generated identity
+and a single text style, losing the association between the filename,
+its emphasis and the source bytes. The new operation must preserve
+the authored paragraph itself. For this example the engine could
+represent the sequence as `[H, P1, P2, P3]` with a keep over indices
+`[0, 2)`. Today's [binding](../../pagelayout/content/structure_binding.go)
+and [fitter checks](../../css-box-layout/layout/fit_snapshot.go) assume
+generated paragraph owners.
 
 ## The columns formatter
-
-Here the author supplies two blocks. Each should retain its own internal
-paragraphs, inline styles and source associations.
 
 ```html
 <div data-tyse="columns" data-gap="12">
@@ -91,45 +163,80 @@ paragraphs, inline styles and source associations.
 </div>
 ```
 
-For the first experiment, take two ordinary auto-width blocks with zero
-margins, borders and padding. Interpret the gap in CSS pixels. Divide the
-remaining content width equally, lay out the two children independently
-and align their tops. The taller result determines the height of the row.
+The author chooses the contents of each side independently. The closest
+Typst analogy is a two-cell `grid`. Typst's `columns` flows a single
+stream through successive columns.
+
+The extension implements `TwoColumns`. It chooses two equal widths,
+aligns the tops and uses the taller child to determine the row height.
+The children remain ordinary blocks. For the first experiment, use
+auto widths and zero margins, borders and padding. The gap is in CSS pixels.
+
+```text
+columns = Arrange(TwoColumns{Gap: 12}, left, right)    // Content, once
+
+// Inside TwoColumns.Compose for one trial
+w = (contentWidth - Gap) / 2
+row = HBox(Layout(left, w), HSpace(Gap), Layout(right, w))  // Box
+```
 
 | Host content width | Left child | Gap | Right child |
 | ---: | ---: | ---: | ---: |
 | 412 px | 200 px | 12 px | 200 px |
 | 272 px | 130 px | 12 px | 130 px |
 
-This is **container formatting**. At loading time TySE can identify the
-formatter and its arguments. During layout the engine may ask for intrinsic
-measurements and try several widths. Each composition returns one finished
-interior box for the width offered. CSS owns the surrounding host and
-its edges. Start with an indivisible row. If it does not fit, the paginator
-can defer it and try again at the next frame's width.
+The engine may request intrinsic measurements separately. For the first
+proof, leave too little height for the indivisible row in the 412 px
+frame. In the next frame, lay out the original children again at 130 px
+each. Check that the text rewraps, only the selected row appears, and
+neither child also appears in ordinary vertical flow.
 
-The first proof should force that deferral. Verify that both children
-wrap at their new widths and that only the selected row appears on the
-page. No trial may consume a child or leave an extra copy in ordinary
-vertical flow.
+### Where does the procedure live?
 
-### What can we reuse?
+Keep the immutable declaration in `Content` and the executable Go
+formatter in the job's [`compose.Execution`](../compose/execution.go).
+For example, two occurrences can share the HTML name `columns` and use
+different gaps. Each gets its own [capability](../../css-box-layout/layout/extension.go),
+an opaque identifier that survives copying.
 
-[`compose.ComposeRequest`](../compose/hooks.go) already supplies
-`Items []Content`, `ContentWidth` and scoped services. A formatter can
-request layout of each item and assemble the results with
-[`HSpace` and `HBox`](../compose/box.go). A [real-font test](../internal/integration/hook_test.go)
-does this for an HTML block and a generated caption in a caller-managed
-composition.
+```text
+Content for one occurrence             Bindings for this job
+  children = [left, right]
+  formatter = K1 ────────────────────► K1 → TwoColumns{Gap: 12}
+                                       K2 → TwoColumns{Gap: 20}
+```
 
-The missing step is to do it for **the host's own children during
+In caller-managed layout, [`NewContainer` and `FormatterBinding`](../compose/hooks.go)
+already separate the declaration from its implementation.
+[`NewContainerContent`](../compose/block.go) wraps the declaration and
+its children as `Content`. The proposed `Arrange` would let a producer
+request both a declaration and a binding. Today `NewExecution` takes
+its bindings up front. How to collect new bindings during construction
+and make them available before layout is an open implementation decision.
+
+The existing [formatter interfaces](../compose/hooks.go) separate two
+requests.
+
+- `IntrinsicFormatter.Intrinsic` supplies intrinsic widths when required.
+  Its services allow measurement only.
+- `ContainerFormatter.Compose` receives the resolved content width and
+  temporary services to lay out complete children. It returns one box
+  with that allocation width.
+
+Neither request advances the document. A formatter must tolerate
+repeated calls in any trial order. A [real-font test](../internal/integration/hook_test.go)
+exercises this protocol with an HTML block and a generated caption.
+
+### What changes in document flow?
+
+The missing step is to do this for **the host's own children during
 pagination**. Today's [responsive document binding](../../pagelayout/content/container.go)
 accepts whole, independently generated paragraphs. The document fitter
-holds its preparation session during callbacks. A composition service
-that tries to use that session again encounters
+holds its preparation session during callbacks. Re-entering that session
+through the public service encounters
 [`content.ErrSessionBusy`](../../pagelayout/doc/API.md#responsive-boxes-in-document-flow).
-We need a way for the engine to authorize measurement and layout of just
-these child scopes during a trial, while retaining control of the parent.
+The engine needs to authorize measurement and layout of these specific
+children during a trial while retaining control of the parent.
 
 The row tests one idea behind a flex layout extension. Full CSS Flexbox
 also needs property validation, flex item generation and sizing rules.
@@ -151,25 +258,17 @@ registration in the application.
 | Enable an extension | The typesetting job | Make `columns` available for this publication. |
 | Invoke it at a particular place | The document author | Mark a `div` with `data-tyse="columns"` and supply two children. |
 
-The marker names the feature. An author could keep the same markup if
-the implementation of `admonition` later changed. The extension interprets
-its parameters, such as `data-title` or `data-gap`. CSS classes remain
-available for ordinary styling.
-
 For the first experiment, use one name per marked element and one
-implementation per enabled name. Resolve the name directly. Two
-occurrences of the same name have separate arguments and source identities.
-Reject ambiguous registrations and unknown names explicitly requested
-by a job. Keep the selection local to the job and avoid mutable global
-registration through Go `init` functions.
+implementation per enabled name. The extension interprets `data-title`
+or `data-gap`. CSS classes remain available for styling. Reject ambiguous
+registrations and unknown names explicitly requested by a job. Keep
+selection local to the job and avoid global registration in Go `init`.
 
-The spelling `data-tyse` is a proposal. We still need to decide what
-happens when a document names an unavailable extension. Ordinary HTML
-processing would preserve the warning text and stack the columns. A
-diagnostic would help catch misspellings. An explicit fallback policy
-could distinguish optional enhancements from required typesetting
-instructions. A later selector mapping might also associate existing
-markup such as `section.warning` with an implementation.
+The spelling `data-tyse` and the policy for an unavailable extension in
+HTML remain open. Ordinary HTML processing would preserve the warning
+text and stack the columns. A diagnostic would help catch misspellings.
+A later selector mapping could associate `section.warning` with a Go
+implementation.
 
 ## What the arguments mean
 
@@ -180,47 +279,25 @@ can also have no content arguments. Keep the existing
 [empty-host bindings](CUSTOM-BOXES.md) for extensions that generate
 everything themselves.
 
-The distinction between recognizing a call and executing it matters.
-The arrows below follow the proposed document workflow.
+### From markup to prepared arguments
 
-```text
-Parse HTML, resolve CSS and partition flows
-                  │
-                  ▼
-Recognize the marked host and associate its children
-                  │
-                  ├── Admonition declares the heading and keep
-                  ├── TySE binds the columns formatter for later trials
-                  ▼
-Normalize and prepare the document
-                  │
-                  ▼
-Measure, fit and paginate
-                  ├── Admonition follows ordinary paragraph fitting
-                  ├── The columns formatter measures and arranges its items
-                  ▼
-Deliver the selected pages through TySE's existing renderer
-```
-
-| Stage | What an extension needs | What exists today |
-| --- | --- | --- |
-| Recognition | Host facts and named parameters | [`content.SourceInfo`](../../pagelayout/content/document.go) contains copied attributes, text style and child IDs. The IDs alone give no access to the child material. |
-| Transformation | Read-only references to participating styled children, usable in a declaration | The [loader](../../pagelayout/content/resolve_box.go) requires an empty host for each existing binding. Mixed authored and generated content needs a new contract. |
-| Formatting | Prepared children, constraints and services scoped to the current trial | [`compose.Content`](../compose/content.go) and [`Item.Content()`](../compose/items.go) support prepared scopes. Their use inside a document formatter needs the integration described above. |
-
-A value such as `styled.Text` can represent the style runs of a paragraph.
-An entire block can contain several paragraphs and nested boxes.
-For an authored block, [`compose.NewContent`](../compose/content.go)
-requires a prepared document, which is unavailable during loading.
-A common calling convention can expose different operations at each stage.
-
-### Which children count?
+1. **Recognize the call during loading.** [`content.SourceInfo`](../../pagelayout/content/document.go)
+   provides attributes, text style and child IDs. Today's [loader](../../pagelayout/content/resolve_box.go)
+   requires an empty host for its existing bindings.
+2. **Construct the interior once.** After normalization and preparation,
+   give the producer the participating blocks as [`Content`](../compose/content.go).
+   Validate its result and bind it to the host before fitting.
+3. **Try the interior at each candidate width.** The fitter considers
+   breaks in a sequence or requests a box from a formatter. The paginator
+   selects the result to freeze for delivery.
 
 [Source children and layout items](../../pagelayout/doc/CONTENT-LOADING.md#from-html-to-unsized-boxes)
 can differ. CSS can suppress a child, routing can assign a subtree to
 another flow, and normalization can group inline runs or introduce
 anonymous blocks. Even the indentation in the examples creates source
-text nodes. `Content.Items()` enumerates normalized items.
+text nodes. [`Content.Items()` and `Item.Content()`](../compose/items.go)
+illustrate how to inspect normalized items and obtain a bounded child
+without advancing its parent.
 
 For the first proof, use direct participating block children in main flow.
 Let the engine account for collapsible indentation and verify the mapping
@@ -228,20 +305,34 @@ from the author's blocks to layout items. Preserve inline markup inside
 each paragraph. Report unsupported mixtures explicitly. A child routed
 to another flow must remain there and cannot also be a main-flow argument.
 
+### Where the engine needs to help
+
+**Preparation ownership.** The authored paragraphs belong to the document
+preparation. Today's [text service](../compose/text.go) owns separate
+preparations for generated text. The [producer checks](../compose/hook_run.go)
+require an admitted result that a service can execute. First investigate
+whether the heading can participate in the document preparation. Otherwise
+the engine must track which service can lay out each constituent and keep
+all participating sessions alive through selection.
+
+**Structural fitting.** [TySE's renderer](../../tyse/internal/typeset/render.go)
+currently plans the document before preparing it. We need a way to bind
+the composed interior to the planned host before fitting, preserving
+source order, anchors and break obligations. A slice of logical children
+alone cannot do that. The existing fitter must see the legal alternatives
+and build exact continuations for the whole host. Greedily filling each
+child in the extension would hide alternatives from the paginator.
+
 ## Ownership and acceptance
 
-**The engine must account for each required child exactly once.** For
-these examples, retain source order. The admonition adds a fresh heading
-and keeps the original paragraphs. The formatter places each complete
-child once in its interior. In both cases the host keeps its CSS decoration
-and position between the surrounding paragraphs.
+**The engine must account for each required child exactly once.**
+Preserve source order and the host's CSS edges. When accepting a logical
+result, reject omitted, duplicated or foreign children, including
+duplicates hidden inside nested groups. At layout time require one
+intact result issued for each child in the current formatter trial.
 
-The engine checks that the children belong to this invocation. The
-composition service checks that the formatter used layout results
-issued for the current trial. Reject omissions,
-duplicates and foreign results. Preserve source ranges, anchors and
-break obligations, or report unsupported cases explicitly. A finished
-box alone cannot [advance a parent or construct its remainder](../../pagelayout/doc/API.md#deriving-a-parent-selection-from-child-selections).
+Rejected trials consume nothing. A finished box alone cannot
+[advance a parent or construct its remainder](../../pagelayout/doc/API.md#deriving-a-parent-selection-from-child-selections).
 An independent [`BlockFlow`](CUSTOM-BOXES.md#where-blockflow-fits) would
 put the caller in charge of a separate queue. Both examples belong in
 ordinary document flow.
@@ -261,24 +352,115 @@ Keep the [existing module boundaries](API-REFACTORING.md#recommendation).
 
 ## Recommended sequence for B1
 
-1. **Invocation.** Exercise the two named calls on ordinary HTML. Agree
-   how a job enables each name and how unknown names are diagnosed.
-2. **Content arguments.** Trace the authored children through styling,
-   routing, normalization and preparation. Establish which identities
-   and styles each callback can inspect and which operations it can request.
-3. **Content transformation.** Prove the admonition first. Test the
-   generated heading and its keep with an authored, mixed-style paragraph.
-4. **Container formatting.** Prove the two-child row at two widths.
-   Resolve the document session and child layout questions before
-   generalizing the formatter interface.
-5. **Document integration.** Check source coverage, deferral, continuation
-   and painting in surrounding text, including failure cases. Keep the
-   existing empty-host examples working.
-6. **Application integration.** Connect the proven bindings to
-   [TySE's renderer](../../tyse/internal/typeset/render.go). Both manual
-   files and [prepared publications](../../tyse/doc/PREPARED-PROJECT.md)
-   should use the same job selection. Preserve stylesheet order and the
-   version 1 descriptor. Verify both examples in PDFs from the executable.
+Each milestone ends in a testable result. Expand one milestone at a
+time into a detailed plan. Start in [integration tests](../internal/integration/)
+with explicit Go bindings, ordinary main flow and fixed frame dimensions.
+Keep the existing empty-host examples passing throughout. Decide the
+public API and CLI spelling once both examples work.
+
+| Milestones | Result to review before moving on |
+| --- | --- |
+| B1.1–B1.2 | A producer can return the authored body unchanged, with the same page breaks and painting as ordinary HTML. |
+| B1.3–B1.4 | The admonition adds a heading and survives a page break. This is a useful stopping point. |
+| B1.5–B1.6 | A Go extension controls the arrangement of the host's own children during page search. |
+| B1.7–B1.8 | The two operations compose, and TySE can enable each extension per job. |
+
+### B1.1 — Identify the authored arguments
+
+The [argument tests](../internal/integration/authored_arguments_test.go)
+load both examples as ordinary documents, record the marked hosts and
+trace each participating source child to its prepared block. The warning
+yields three paragraph blocks and the columns yield two enclosing blocks.
+The filename retains its style and source range. Indentation, routed
+children and suppressed children contribute no arguments.
+
+**Exit check passed.** Inspecting these arguments preserves ordinary
+pagination and painting at both widths. The [reference results for B1.2](B1.1-PLAN.md#reference-results-for-b12)
+include a break inside the warning's second paragraph.
+
+### B1.2 — Return the original paragraphs as a sequence
+
+Have a test producer return `Sequence(P1, P2, P3)` as the section's
+interior. This isolates the hardest integration question early. How
+can a prepared result take the place of the host's children in the
+existing plan without losing their identities or visiting them twice?
+
+**Exit check.** Confirm the engine accepted the producer's result once.
+Compare breaks, resumed text, source coverage and paint with B1.1 at
+both widths. Regrouping plain sequences changes nothing. A missing,
+duplicate or foreign child fails before pagination.
+
+### B1.3 — Keep two authored paragraphs together
+
+Return `Sequence(Keep(P1, P2), P3)`. Choose a frame where ordinary
+layout would break inside the opening. This tests the structural fitter
+without introducing a second source of prepared text.
+
+**Exit check.** The opening moves intact. The fitter still offers legal
+breaks in `P3`. A group too tall for every frame fails without losing
+content or indefinitely producing empty pages.
+
+### B1.4 — Complete the admonition
+
+Introduce the generated heading and move the keep to `H` and `P1`.
+Resolve [preparation ownership](#where-the-engine-needs-to-help) here.
+Exercise the [three-frame example](#what-the-fitter-sees) through
+ordinary pagination and painting.
+
+**Exit check.** Prepare the heading once. Resume inside `P2` at a new
+width. Verify the original emphasis, section edges and surrounding text
+when painting after preparation closes.
+
+### B1.5 — Try a user-defined arrangement in isolation
+
+Use the two prepared blocks from B1.1 and the existing caller-managed
+formatter protocol. Try a second Go formatter that stacks the blocks at
+narrow widths. Decide how to collect bindings for `Arrange` before
+involving the document fitter. This experiment can start after B1.1.
+
+**Exit check.** Measure and lay out at 412, 272 and 412 px. The repeated
+width gives the same geometry. Substituting the second formatter requires
+no engine change. Two occurrences with different gaps remain independent.
+
+### B1.6 — Put the columns back into document flow
+
+Combine the host binding from B1.2 with the formatter from B1.5.
+Give it scoped access to the host's children while the fitter holds
+the document session. Keep the row indivisible and retain the session's
+protection against unrelated calls.
+
+**Exit check.** Force [the narrower retry](#the-columns-formatter).
+Only the selected row paints. Reject missing children, results from
+another trial and use of expired services. Cancellation and formatter
+errors publish no partial selection. Job cleanup releases all bindings.
+
+### B1.7 — Place the admonition in a column
+
+Use the same producer and formatter together. Construct the inner
+warning first and pass its result as the left child.
+
+```text
+warning = Sequence(Keep(H, P1), P2, P3)
+panel   = Arrange(TwoColumns{Gap: 12}, warning, right)
+```
+
+**Exit check.** The unchanged formatter lays out the warning at each
+column width. The outer row still moves as a unit. The same warning
+in ordinary flow can still split. This checks composition without
+requiring arbitrary nested HTML calls or fragmentable columns.
+
+### B1.8 — Connect both extensions to TySE
+
+Settle registration, job selection and unavailable-name behavior.
+Connect the proven bindings to [TySE's renderer](../../tyse/internal/typeset/render.go).
+Use the same selection for manual files and
+[prepared publications](../../tyse/doc/PREPARED-PROJECT.md). Preserve
+stylesheet order and the version 1 descriptor. Publish the checked Go
+operations, examples and module boundaries in the package guides.
+
+**Exit check.** Compare PDFs for ordinary HTML, the warning alone,
+the columns alone and a document using both. Check diagnostics for
+unknown names, isolation between jobs and recovery after a failed render.
 
 On failure or cancellation, release job resources, preserve the cause
 and add the extension name and source location where available. Keep
@@ -289,12 +471,16 @@ file intact and cannot affect a subsequent job.
 
 ## Questions to revisit
 
-- **Nesting.** Could a column contain an admonition? The natural test is
-  whether the outer formatter can lay out the transformed child without
-  knowing how the inner extension works.
-- **Editing children.** What additional rules would allow omission,
-  reordering or intentional repetition? A second occurrence needs a
-  decision about source identity and anchors.
+- **Fragmentation.** Which spatial arrangement actually needs to split
+  and reflow across frames? Keep this question separate from the B1
+  test of placing a flowing sequence inside an indivisible row.
+- **Empty sequences.** Should `Sequence()` represent a neutral value
+  that can be inserted anywhere without effect? `Content{}` is invalid,
+  `Empty()` reports exhaustion, and a visually empty paragraph can
+  still have layout obligations.
+- **Editing children.** What rules would allow omission, reordering or
+  repetition? Copying a handle preserves source identity. A second
+  occurrence needs its own identity and a policy for anchors.
 - **Public API.** Which parts of the invocation should an extension author
   see in Go? Which values can be retained? A future Starlark adapter could
   use the same boundaries once we have answers from both examples.

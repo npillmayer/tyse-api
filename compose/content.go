@@ -8,14 +8,16 @@ import (
 )
 
 // Content is an immutable handle to prepared material still available. The zero
-// value is invalid. Whole material, exact suffixes and exhausted values support
-// the same operations. Copies do not advance when another copy is filled.
+// value is invalid. Copies do not advance when another copy is filled.
+// A sequence declared during [Execution.ProduceInterior] can be inspected
+// and grouped within that call. Only its host supplies a root for layout.
 // Handle equality is not a semantic comparison of remaining material.
 type Content struct{ data *contentData }
 
 type contentData struct {
 	block    content.Block
-	logical  []Content
+	sequence *sequenceIdentity
+	logical  []Content // custom block items or the flat leaves of a sequence
 	producer layout.Capability
 	prepared content.PreparedSnapshot
 	root     content.Box
@@ -33,9 +35,9 @@ type contentScope struct {
 	ordinal int
 }
 
-// ContentInfo identifies the original prepared source subtree. Root does not
-// describe the shape of the remaining suffix; different suffixes have the same
-// source information. All fields are independent value handles.
+// ContentInfo identifies the original prepared material. Different suffixes
+// have the same source information. A sequence reports its common preparation
+// with both Root and Block invalid. All fields are independent value handles.
 type ContentInfo struct {
 	Block       content.Block // valid only for explicitly admitted custom content
 	Root        content.Box
@@ -62,6 +64,12 @@ func NewContent(prepared *content.PreparedSnapshot, root content.Box) (Content, 
 // Valid reports whether this value was constructed successfully. It does not
 // promise that its execution resources remain available.
 func (c Content) Valid() bool { return c.data != nil }
+
+// Preserve the actual checkpoint when crossing the native preparation boundary.
+func (c Content) preparedInput() (content.PreparedInput, error) {
+	d := c.data
+	return content.NewPreparedInput(&d.prepared, d.root, d.continuation)
+}
 
 // Info returns original source information, including after execution closes.
 func (c Content) Info() (ContentInfo, bool) {

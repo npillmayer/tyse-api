@@ -138,6 +138,37 @@ func (e *Execution) Produce(ctx context.Context, p Producer) (Content, error) {
 	return out, nil
 }
 
+// ProduceInterior calls p once to bind the interior of a whole document block.
+// Supply the host and a producer with all its direct block inputs extracted
+// through [Item.Content] in order. The execution borrows their layout service.
+//
+// During this call [ProduceRequest.Services] also implements this interface.
+//
+//	interface { Sequence(...Content) (Content, error) }
+//
+// Each nonempty sequence groups distinct inputs or sequences from this call.
+// Return one sequence covering all inputs in order. Preparing text or calling
+// another producer is unsupported. [content.BindSequence] checks the source
+// and paragraph structure without fitting. Failure returns an invalid
+// interior and preserves the cause and host in the error chain.
+func (e *Execution) ProduceInterior(ctx context.Context, host Content, p Producer) (content.PreparedInterior, error) {
+	var out content.PreparedInterior
+	key := p.Capability()
+	err := e.invoke(ctx, func(r *hookRun) error {
+		return r.withProducer(key, func(i *invocation, b ProducerBinding) error {
+			var err error
+			out, err = i.produceInterior(host, b)
+			return err
+		})
+	})
+	if err != nil {
+		info, _ := host.Info()
+		return content.PreparedInterior{}, failure("interior", info.Root,
+			&layout.ExtensionError{Capability: key, Op: "produce", Err: err})
+	}
+	return out, nil
+}
+
 // Compose returns a complete Box, without consuming flow or choosing a page.
 func (e *Execution) Compose(ctx context.Context, c Container, q layout.ContainerRequest) (Box, error) {
 	return e.ComposeContainer(ctx, c.Capability(), q)
@@ -188,7 +219,7 @@ func (e *Execution) ProduceContent(ctx context.Context, key layout.Capability) (
 		if err != nil {
 			return err
 		}
-		out, err = content.NewPreparedInput(&c.data.prepared, c.data.root, c.data.continuation)
+		out, err = c.preparedInput()
 		return err
 	})
 	if err != nil {

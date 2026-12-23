@@ -443,9 +443,7 @@ func (h authoredHost) arguments() ([]compose.Content, error) {
 	return args, nil
 }
 
-// Compare both extractions from the same parent with its initial checkpoint.
-// Each extraction can issue new handles for the same prepared roots.
-func checkAuthoredArguments(t *testing.T, run authoredRun, seen authoredObservation, count int) []compose.Content {
+func singleAuthoredHost(t *testing.T, run authoredRun, seen authoredObservation) authoredHost {
 	t.Helper()
 	if len(seen.hosts) != 1 {
 		t.Fatalf("got %d marked hosts, want one", len(seen.hosts))
@@ -454,6 +452,14 @@ func checkAuthoredArguments(t *testing.T, run authoredRun, seen authoredObservat
 	if err != nil {
 		t.Fatal(err)
 	}
+	return host
+}
+
+// Compare both extractions from the same parent with its initial checkpoint.
+// Each extraction can issue new handles for the same prepared roots.
+func checkAuthoredArguments(t *testing.T, run authoredRun, seen authoredObservation, count int) []compose.Content {
+	t.Helper()
+	host := singleAuthoredHost(t, run, seen)
 	info, ok := host.block.Info()
 	if !ok || info.Preparation != run.prepared.ID() {
 		t.Fatalf("%s: invalid host preparation", host.src.Source.Path)
@@ -519,6 +525,19 @@ func inspectAuthoredArguments(t *testing.T, run authoredRun, seen authoredObserv
 	t.Helper()
 	before := run.calls.counts()
 	args := checkAuthoredArguments(t, run, seen, len(paragraphs))
+	checkAuthoredArgumentParagraphs(t, run, args, element, paragraphs)
+	if after := run.calls.counts(); after != before {
+		t.Fatalf("typography calls changed during inspection: %v to %v", before, after)
+	}
+}
+
+// Check the supplied blocks against the document's original prepared groups.
+// The producer test uses this on the inputs received inside the callback.
+func checkAuthoredArgumentParagraphs(t *testing.T, run authoredRun, args []compose.Content, element string, paragraphs []string) {
+	t.Helper()
+	if len(args) != len(paragraphs) {
+		t.Fatalf("got %d arguments, want %d", len(args), len(paragraphs))
+	}
 	groups := run.doc.Groups(run.doc.Residual().Tree)
 	if element == "p" {
 		// Exclude the surrounding paragraphs A and B.
@@ -535,9 +554,6 @@ func inspectAuthoredArguments(t *testing.T, run authoredRun, seen authoredObserv
 		if element == "p" && i == 0 {
 			checkAuthoredFilename(t, run, input)
 		}
-	}
-	if after := run.calls.counts(); after != before {
-		t.Fatalf("typography calls changed during inspection: %v to %v", before, after)
 	}
 }
 

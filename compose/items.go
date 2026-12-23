@@ -31,7 +31,7 @@ const (
 // source box, not the shape or an executable version of the remaining suffix.
 type ItemInfo struct {
 	Box       content.Box
-	Ordinal   int // zero-based child index in the original normalized container
+	Ordinal   int // zero-based child index in the original container or declared sequence
 	Kind      ItemKind
 	Continued bool // this item's own material or opening edges have been consumed
 }
@@ -41,6 +41,7 @@ type ItemInfo struct {
 // are omitted; surviving children retain their original ordinals. A continued
 // descendant keeps its enclosing immediate item in the list without flattening.
 // An untouched child of a continued parent has Continued false.
+// A sequence exposes its original blocks in the declared order.
 //
 // Invalid content returns an error; exhausted content returns no items and no
 // error. Empty-looking children remain until their obligations are consumed.
@@ -55,7 +56,7 @@ func (c Content) Items() ([]Item, error) {
 	if c.Empty() {
 		return nil, nil
 	}
-	if c.data.block.Valid() {
+	if c.data.block.Valid() || c.data.sequence != nil {
 		var items []Item
 		for j, child := range c.data.logical {
 			kind := BlockItem
@@ -108,13 +109,18 @@ func (i Item) Info() (ItemInfo, bool) {
 // Paragraphs retain their original source group/owner and exact checkpoint, use
 // the offered width as their line measure, and expose no Items of their own.
 //
-// Construction performs no layout and needs no live execution. A child of a
-// service-bound parent retains that qualification, even when untouched. Copies
-// and remainders share this extraction's scope; another extraction is a separate
-// trial. Invalid items return ErrInvalidContent. Failures return invalid Content.
+// A sequence item returns the exact input handle used to declare it, preserving
+// its extraction from the original host. Construction performs no layout and
+// needs no live execution. A child of a service-bound parent retains that
+// qualification, even when untouched. Copies and remainders share this
+// extraction's scope. Another extraction from a block is a separate trial.
+// Invalid items return ErrInvalidContent. Failures return invalid Content.
 func (i Item) Content() (Content, error) {
 	if !i.Valid() {
 		return Content{}, failure("item content", content.Box{}, ErrInvalidContent)
+	}
+	if i.parent.sequence != nil {
+		return i.parent.logical[i.info.Ordinal], nil
 	}
 	if i.parent.block.Valid() {
 		c := *i.parent.logical[i.info.Ordinal].data

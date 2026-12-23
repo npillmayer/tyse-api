@@ -86,7 +86,7 @@ func (st *layoutServiceState) end() { st.busy = false }
 // preparation distinguishes independent preparations of the same source.
 // Only the service that selected a remainder may resolve its checkpoint.
 func (st *layoutServiceState) preparation(input Content) (*content.PreparedSnapshot, *content.PreparationSession) {
-	if !input.Valid() || input.data.service != nil && input.data.service != st.id {
+	if !input.Valid() || input.data.sequence != nil || input.data.service != nil && input.data.service != st.id {
 		return nil, nil
 	}
 	id := input.data.prepared.ID()

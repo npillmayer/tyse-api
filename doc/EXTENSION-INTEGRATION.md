@@ -1,10 +1,15 @@
 # Integrating Go extensions into TySE
 
-**Stage B1 · Revised proposal for review.** An author marks an HTML
+**Stage B1 · Design and implementation.** An author marks an HTML
 element as an extension call. TySE supplies the participating children
 as prepared `compose.Content` values. The extension combines them into
 **one new `Content` value for the element's interior**. The host retains
 its place in the document and its CSS decoration.
+
+The [B1.2 experiment](#b12--return-the-original-paragraphs-as-a-sequence)
+demonstrates this path in Go with the original authored paragraphs.
+The heading, keep and columns arrangement below remain design targets.
+The integration tests currently play the role of the application.
 
 | Extension | Result constructed once per occurrence | What happens when the frame changes |
 | --- | --- | --- |
@@ -111,10 +116,11 @@ warning = Sequence(opening, P2, P3)
 ```
 
 The existing [`ContentProducer`](../compose/hooks.go) receives
-`Inputs []Content`, string parameters and a scoped `Services.PrepareText`
-operation. It returns `(Content, error)`. Try offering `Keep` and `Sequence`
-through the same services so they can check the inputs. The admonition
-requires at least one body paragraph.
+`Inputs []Content`, string parameters and scoped services. It returns
+`(Content, error)`. [`ProduceInterior`](../compose/execution.go) offers
+`Sequence` for the supplied blocks. It currently rejects text preparation
+and nested producer calls. The full example above also needs support for
+a keep and a generated heading within the document preparation.
 
 ### What the fitter sees
 
@@ -282,8 +288,9 @@ everything themselves.
 ### From markup to prepared arguments
 
 1. **Recognize the call during loading.** [`content.SourceInfo`](../../pagelayout/content/document.go)
-   provides attributes, text style and child IDs. Today's [loader](../../pagelayout/content/resolve_box.go)
-   requires an empty host for its existing bindings.
+   provides attributes, text style and child IDs. The [loader](../../pagelayout/content/resolve_box.go)
+   requires an empty host for its load-time bindings. The experiment
+   observes the marker in `ResolveBox` and declines replacement.
 2. **Construct the interior once.** After normalization and preparation,
    give the producer the participating blocks as [`Content`](../compose/content.go).
    Validate its result and bind it to the host before fitting.
@@ -299,29 +306,30 @@ text nodes. [`Content.Items()` and `Item.Content()`](../compose/items.go)
 illustrate how to inspect normalized items and obtain a bounded child
 without advancing its parent.
 
-For the first proof, use direct participating block children in main flow.
-Let the engine account for collapsible indentation and verify the mapping
-from the author's blocks to layout items. Preserve inline markup inside
-each paragraph. Report unsupported mixtures explicitly. A child routed
-to another flow must remain there and cannot also be a main-flow argument.
+The first proof uses direct participating block children in main flow.
+It accounts for collapsible indentation and checks the mapping from the
+author's blocks to layout items. It preserves inline markup within paragraphs
+and rejects visible text alongside blocks. A child routed to another flow
+stays there and cannot also be a main-flow argument.
 
 ### Where the engine needs to help
 
 **Preparation ownership.** The authored paragraphs belong to the document
-preparation. Today's [text service](../compose/text.go) owns separate
-preparations for generated text. The [producer checks](../compose/hook_run.go)
-require an admitted result that a service can execute. First investigate
-whether the heading can participate in the document preparation. Otherwise
+preparation. The [text service](../compose/text.go) owns separate
+preparations for generated text. The [interior checks](../compose/sequence.go)
+require all the blocks to come from the host's document preparation.
+For B1.4, first investigate whether the heading can join it. Otherwise
 the engine must track which service can lay out each constituent and keep
 all participating sessions alive through selection.
 
 **Structural fitting.** [TySE's renderer](../../tyse/internal/typeset/render.go)
-currently plans the document before preparing it. We need a way to bind
-the composed interior to the planned host before fitting, preserving
-source order, anchors and break obligations. A slice of logical children
-alone cannot do that. The existing fitter must see the legal alternatives
-and build exact continuations for the whole host. Greedily filling each
-child in the extension would hide alternatives from the paginator.
+plans the document before preparing it. The [B1.2 binding](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow)
+fits that order. After preparation the application supplies the checked
+interiors in `PaginationConfig.Interiors`. The main fitter reads their
+child lists in a private copy of the root and bound hosts. It shares the
+original paragraph subtrees, preserving source order, anchors and planned
+breaks. The next step is to let it exclude breaks inside a keep while
+retaining exact continuations elsewhere.
 
 ## Ownership and acceptance
 
@@ -380,15 +388,27 @@ include a break inside the warning's second paragraph.
 
 ### B1.2 — Return the original paragraphs as a sequence
 
-Have a test producer return `Sequence(P1, P2, P3)` as the section's
-interior. This isolates the hardest integration question early. How
-can a prepared result take the place of the host's children in the
-existing plan without losing their identities or visiting them twice?
+The [producer](../internal/integration/authored_sequence_test.go) returns
+`Sequence(P1, P2, P3)` or nests either adjacent pair in a subgroup. Each
+fresh load records one call and one accepted interior. The application
+closes the producer execution and reuses the binding at both widths.
+The declaration orders blocks. A selected `pagelayout.Sequence` holds
+the resulting pages of a span.
 
-**Exit check.** Confirm the engine accepted the producer's result once.
-Compare breaks, resumed text, source coverage and paint with B1.1 at
-both widths. Regrouping plain sequences changes nothing. A missing,
-duplicate or foreign child fails before pagination.
+**Exit check passed.** With a 150 px frame height and Gentium Plus,
+all three groupings match both ordinary HTML and the B1.1 inspection
+control, including the styled filename, glyph positions and source ranges.
+
+| Frame width | Pages | Second paragraph |
+| ---: | ---: | --- |
+| 412 px | 3 | Four lines on page 2 |
+| 272 px | 4 | Five lines on page 2 and one on page 3, resuming at byte 143 |
+
+The [fitter probe](../../pagelayout/content/interior_fit_test.go) verifies
+that CSS reads the supplied children. A second preparation of the same
+document rejects the first binding. [Failure tests](../internal/integration/authored_sequence_edges_test.go)
+also show that a foreign paragraph in the second warning prevents
+publication of the whole set. See the [complete results](B1.2-PLAN.md#6-prove-equivalence-at-both-widths).
 
 ### B1.3 — Keep two authored paragraphs together
 

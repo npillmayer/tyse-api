@@ -79,11 +79,10 @@ func (c Container) DocumentBlock() (content.ContainerDeclaration, error) {
 	}
 	inputs := make([]content.PreparedInput, len(c.data.items))
 	for i, item := range c.data.items {
-		d := item.data
-		if d.block.Valid() {
+		if item.data.block.Valid() {
 			return content.ContainerDeclaration{}, layout.ErrUnsupportedCapability
 		}
-		input, err := content.NewPreparedInput(&d.prepared, d.root, d.continuation)
+		input, err := item.preparedInput()
 		if err != nil {
 			return content.ContainerDeclaration{}, err
 		}

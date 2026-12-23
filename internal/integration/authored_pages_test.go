@@ -21,8 +21,8 @@ import (
 	renderot "github.com/npillmayer/typography/render/adapter/opentype"
 )
 
-// Each width gets a fresh paginator and a single reusable page template.
-func selectAuthoredPages(t *testing.T, run authoredRun, width int) *pagelayout.Sequence {
+// Controls pass nil. The binding is the only change for a producer run.
+func authoredPageConfig(t *testing.T, run authoredRun, width int, interiors []content.PreparedInterior) pagelayout.PaginationConfig {
 	t.Helper()
 	markup := fmt.Sprintf(`<body><template id="sheet" data-type="page">
 <div style="width:520px;height:520px">
@@ -32,19 +32,29 @@ func selectAuthoredPages(t *testing.T, run authoredRun, width int) *pagelayout.S
 	if err != nil {
 		t.Fatal(err)
 	}
-	paginator, err := pagelayout.NewPagination(pagelayout.PaginationConfig{
+	return run.paginationConfig(catalog, interiors)
+}
+
+func (run authoredRun) paginationConfig(catalog *template.Catalog, interiors []content.PreparedInterior) pagelayout.PaginationConfig {
+	return pagelayout.PaginationConfig{
 		Plan: run.plan, Prepared: run.prepared, Session: run.session,
-		Catalog: catalog, Fitter: prep.FittingAdapter(),
-	})
+		Catalog: catalog, Fitter: prep.FittingAdapter(), Interiors: interiors,
+	}
+}
+
+// Each width gets a fresh paginator and a single reusable page template.
+func selectAuthoredPages(t *testing.T, cfg pagelayout.PaginationConfig) *pagelayout.Sequence {
+	t.Helper()
+	paginator, err := pagelayout.NewPagination(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err := paginator.Paginate(t.Context(), paginator.InitialState())
 	if err != nil {
-		t.Fatalf("%d px: paginate: %v", width, err)
+		t.Fatalf("paginate: %v", err)
 	}
 	if !result.Complete() || len(result.Spans()) != 1 {
-		t.Fatalf("%d px: expected one complete span, got %+v", width, result)
+		t.Fatalf("expected one complete span, got %+v", result)
 	}
 	return result.Spans()[0].Selected()
 }
@@ -63,24 +73,29 @@ type authoredStory struct {
 	wide, narrow        [][]authoredBreak
 }
 
+// Give each run its own copy of the ordinary warning's expected breaks.
+func authoredWarningStory() authoredStory {
+	return authoredStory{
+		name: "warning.html", html: authoredWarningHTML, element: "p",
+		roles: []string{"A", "P1", "P2", "P3", "B"},
+		text:  []string{backupBefore, authoredSave, authoredVerify, authoredStore, backupAfter},
+		wide: [][]authoredBreak{
+			{{"A", 1, 0, 51}, {"P1", 2, 0, 48}},
+			{{"P2", 4, 0, 166}},
+			{{"P3", 1, 0, 38}, {"B", 1, 0, 35}},
+		},
+		narrow: [][]authoredBreak{
+			{{"A", 2, 0, 51}, {"P1", 2, 0, 48}},
+			{{"P2", 5, 0, 143}},
+			{{"P2", 1, 143, 166}, {"P3", 2, 0, 38}},
+			{{"B", 2, 0, 35}},
+		},
+	}
+}
+
 func TestAuthoredPages(t *testing.T) {
 	for _, story := range []authoredStory{
-		{
-			name: "warning.html", html: authoredWarningHTML, element: "p",
-			roles: []string{"A", "P1", "P2", "P3", "B"},
-			text:  []string{backupBefore, authoredSave, authoredVerify, authoredStore, backupAfter},
-			wide: [][]authoredBreak{
-				{{"A", 1, 0, 51}, {"P1", 2, 0, 48}},
-				{{"P2", 4, 0, 166}},
-				{{"P3", 1, 0, 38}, {"B", 1, 0, 35}},
-			},
-			narrow: [][]authoredBreak{
-				{{"A", 2, 0, 51}, {"P1", 2, 0, 48}},
-				{{"P2", 5, 0, 143}},
-				{{"P2", 1, 143, 166}, {"P3", 2, 0, 38}},
-				{{"B", 2, 0, 35}},
-			},
-		},
+		authoredWarningStory(),
 		{
 			name: "columns.html", html: authoredColumnsHTML, element: "div",
 			roles:  []string{"L", "R"},
@@ -90,38 +105,51 @@ func TestAuthoredPages(t *testing.T) {
 		},
 	} {
 		t.Run(story.name, func(t *testing.T) {
-			doc, err := content.Load(strings.NewReader(story.html), content.LoadOptions{SourceName: story.name})
-			if err != nil {
-				t.Fatal(err)
-			}
-			control := prepareAuthored(t, doc)
-			checkAuthoredParagraphs(t, control, story.text)
-
-			doc, seen, err := observeAuthored(story.name, story.html)
-			if err != nil {
-				t.Fatal(err)
-			}
-			observed := prepareAuthored(t, doc)
-			args := story.text
-			if story.element == "p" {
-				args = args[1:4] // exclude A and B
-			}
-			inspectAuthoredArguments(t, observed, seen, story.element, args)
-
-			ordinary := retainAuthoredPages(t, control, story.roles)
-			inspected := retainAuthoredPages(t, observed, story.roles)
-			for _, trial := range []struct {
-				width int
-				want  [][]authoredBreak
-			}{{412, story.wide}, {272, story.narrow}} {
-				t.Run(fmt.Sprintf("%dpx", trial.width), func(t *testing.T) {
-					a := ordinary.replay(t, trial.width, trial.want)
-					b := inspected.replay(t, trial.width, trial.want)
-					compareAuthoredPages(t, "argument inspection", a, b)
+			for _, ref := range authoredReferences(t, story) {
+				t.Run(fmt.Sprintf("%dpx", ref.width), func(t *testing.T) {
+					compareAuthoredPages(t, "argument inspection", ref.ordinary, ref.inspected)
 				})
 			}
 		})
 	}
+}
+
+type authoredReference struct {
+	width               int
+	want                [][]authoredBreak
+	ordinary, inspected []authoredPage
+}
+
+// Keep both ordinary loads independent of the producer and its return value.
+func authoredReferences(t *testing.T, story authoredStory) []authoredReference {
+	t.Helper()
+	doc, err := content.Load(strings.NewReader(story.html), content.LoadOptions{SourceName: story.name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := prepareAuthored(t, doc)
+	checkAuthoredParagraphs(t, control, story.text)
+
+	doc, seen, err := observeAuthored(story.name, story.html)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed := prepareAuthored(t, doc)
+	args := story.text
+	if story.element == "p" {
+		args = args[1:4] // exclude A and B
+	}
+	inspectAuthoredArguments(t, observed, seen, story.element, args)
+
+	ordinary := retainAuthoredPages(t, control, story.roles, nil)
+	inspected := retainAuthoredPages(t, observed, story.roles, nil)
+	refs := []authoredReference{{width: 412, want: story.wide}, {width: 272, want: story.narrow}}
+	for i := range refs {
+		ref := &refs[i]
+		ref.ordinary = ordinary.replay(t, ref.width, ref.want)
+		ref.inspected = inspected.replay(t, ref.width, ref.want)
+	}
+	return refs
 }
 
 // SourceIdentity joins the original and detached boxes within one load.
@@ -137,12 +165,12 @@ type authoredSelection struct {
 	groups    map[layout.BoxSourceRef]authoredPageGroup
 }
 
-func retainAuthoredPages(t *testing.T, run authoredRun, roles []string) authoredSelection {
+func retainAuthoredPages(t *testing.T, run authoredRun, roles []string, interiors []content.PreparedInterior) authoredSelection {
 	t.Helper()
 	out := authoredSelection{
 		sequences: map[int]*pagelayout.Sequence{
-			412: selectAuthoredPages(t, run, 412),
-			272: selectAuthoredPages(t, run, 272),
+			412: selectAuthoredPages(t, authoredPageConfig(t, run, 412, interiors)),
+			272: selectAuthoredPages(t, authoredPageConfig(t, run, 272, interiors)),
 		},
 		groups: make(map[layout.BoxSourceRef]authoredPageGroup),
 	}

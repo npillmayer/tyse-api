@@ -18,7 +18,8 @@ import "github.com/npillmayer/tyse-api/compose"
 | Ordinary markup, links or styled runs | [HTML and CSS](../../pagelayout/content/README.md#load-and-route-html) | The document fitter offers legal prefixes to the paginator. |
 | Finished geometry, such as a chart | [`ResolveBox`](#place-a-box-in-a-document) | The paginator places the entire box. |
 | A formatter that needs the receiving width | [`ResolveContainer`](#reflow-a-warning-in-a-document) | The formatter builds one complete interior per trial. The paginator can defer it. |
-| Paragraphs that can span frames | [`ResolveStructure`](#let-a-warning-span-frames) | The paginator chooses among prefixes that respect your keeps. |
+| New paragraphs for an empty host | [`ResolveStructure`](#let-a-warning-span-frames) | The paginator chooses among prefixes that respect your keeps. |
+| A marked section with its own paragraphs | [`Execution.ProduceInterior`](#return-the-authored-paragraphs) | The document fitter can break inside the original paragraphs. |
 | A queue and rectangles you control | [`flow.BlockFlow`](../flow/README.md) | You try and accept a prefix independently of document pagination. |
 
 ## Host setup
@@ -227,7 +228,7 @@ if err != nil { return err }
 // Use label with textService.Intrinsic/Layout/Fill, or declare it as a container child.
 ```
 
-A producer may return an admitted input or extracted child scope, prepare a
+With `Execution.Produce`, a producer may return an admitted input or extracted child scope, prepare a
 paragraph, or call another bound producer through its scoped service.
 With `ExecutionConfig.TextService` configured, a producer holding a complete
 `content.GroupInput` can use `return r.Services.PrepareGroup(input)`. Both
@@ -250,6 +251,70 @@ invocation even if the callback ignores its error. Inspect the cause with
 
 A failed producer releases sessions created during that call. Earlier values
 remain usable. Close `execution` and the borrowed services separately.
+
+## Return the authored paragraphs
+
+Suppose a warning already contains three paragraphs, including a bold filename.
+Load it as ordinary HTML. An application can record the marked section in
+`ResolveBox` by returning an empty box, `false` and `nil`. Plan and prepare the
+document once. Find the section by its source in the residual main tree and
+retain its whole block as `host`. The [Go fixture](../internal/integration/authored_sequence_test.go)
+shows the full path from marker to selected pages.
+
+Use the document's [layout service](#host-setup). The section must be
+a direct child of the residual root. Extract its whole paragraph blocks
+once from this exact host. Each occurrence gets its own producer, even
+when two warnings have identical text.
+
+```go
+items, err := host.Items()
+if err != nil { return err }
+args := make([]compose.Content, len(items))
+for i, item := range items {
+    args[i], err = item.Content()
+    if err != nil { return err }
+}
+producer, err := compose.NewProducer("admonition", args, map[string]string{"title": "Warning"})
+if err != nil { return err }
+callback := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
+    s, ok := r.Services.(interface {
+        Sequence(...compose.Content) (compose.Content, error)
+    })
+    if !ok { return compose.Content{}, errors.New("sequence service unavailable") }
+    return s.Sequence(r.Inputs...)
+})
+execution, err := compose.NewExecution(compose.ExecutionConfig{
+    Services: []*compose.LayoutService{service},
+    Producers: []compose.ProducerBinding{{Producer: producer, Callback: callback}},
+})
+if err != nil { return err }
+interior, err := execution.ProduceInterior(ctx, host, producer)
+if err := errors.Join(err, execution.Close(), service.Close()); err != nil { return err }
+cfg.Interiors = []content.PreparedInterior{interior}
+```
+
+Here `cfg` is the application's [pagination configuration](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow)
+for that same document and preparation. Keep the document session open for
+page selection. For several markers, collect all bindings before assigning
+`cfg.Interiors`. Discard the set if any invocation fails. An empty slice
+selects ordinary HTML.
+
+Only `ProduceInterior` offers the scoped `Sequence` method. The producer
+can group the first two paragraphs and then combine that group with the
+third in an outer sequence. The result must contain every issued block exactly once
+in order. A fresh extraction, a foreign block or a group saved from a
+previous call fails with `ErrUnadmittedContent`. Empty groups, duplication
+and reordering fail with `ErrInvalidExtensionOutput`. Text preparation
+and nested producer calls are unavailable here. The title is just a
+parameter in this example.
+
+Use `errors.As` with `*compose.Error` for the host and
+`*layout.ExtensionError` for the producer capability. The declaration
+remains inspectable via `Content.Items` after the callback.
+It has no independent layout root. The [native binding](../../pagelayout/content/README.md#bind-an-authored-interior)
+keeps the original paragraph owners and styles. The fitter chooses breaks
+at the offered width. The resulting `pagelayout.Sequence` holds selected
+pages for a span, long after the producer's service has expired.
 
 ## Measure whole or remaining content
 

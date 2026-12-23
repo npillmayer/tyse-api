@@ -28,7 +28,8 @@ type containerData struct {
 
 // NewProducer snapshots admitted inputs and explicit application parameters.
 // Parameters are uninterpreted strings, not placeholder syntax or page context.
-// Inputs must be valid and unexhausted; a prepared empty paragraph is permitted.
+// Inputs must be valid and unexhausted. A prepared empty paragraph is permitted.
+// A scoped sequence declaration cannot be used as a new producer input.
 func NewProducer(name string, inputs []Content, parameters map[string]string) (Producer, error) {
 	c, err := layout.NewCapability(name)
 	if err != nil {
@@ -42,6 +43,7 @@ func NewProducer(name string, inputs []Content, parameters map[string]string) (P
 
 // NewContainer snapshots ordered required inputs without layout or callbacks.
 // Every input must be valid and unexhausted, including prepared empty paragraphs.
+// A scoped sequence declaration cannot be used as a container input.
 // A container with no items may produce ordinary source-less geometry.
 func NewContainer(name string, items ...Content) (Container, error) {
 	c, err := layout.NewCapability(name)
@@ -56,7 +58,7 @@ func NewContainer(name string, items ...Content) (Container, error) {
 
 func validInputs(inputs []Content) error {
 	for _, c := range inputs {
-		if !c.Valid() || c.Empty() {
+		if !c.Valid() || c.Empty() || c.data.sequence != nil {
 			return ErrInvalidContent
 		}
 	}
@@ -112,8 +114,9 @@ type MeasureRequest struct {
 	Services MeasurementServices
 }
 
-// ContentProducer returns an admitted or newly prepared Content value. Successful
-// values are stable input for later layout, not recipes rerun during measurement.
+// ContentProducer returns an admitted or newly prepared Content value.
+// [Execution.ProduceInterior] requires a sequence of the supplied blocks.
+// Production runs independently of measurement and layout.
 type ContentProducer interface {
 	Produce(ProduceRequest) (Content, error)
 }
@@ -148,6 +151,8 @@ type IntrinsicFormatter interface {
 // PrepareGroup preserves the source identity of a complete [content.GroupInput].
 // Each call checks cancellation and charges work. All methods expire when the
 // callback returns. Failure rolls back preparations made by the invocation.
+// [Execution.ProduceInterior] offers a scoped Sequence method and disables
+// paragraph preparation and nested production for that call.
 type PreparationServices interface {
 	Check() error
 	PrepareText(TextRequest) (Content, error)

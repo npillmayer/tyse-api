@@ -1,6 +1,7 @@
 // Package compose lets clients measure, arrange and fill prepared material.
-// A [Content] value represents a whole input or its exact remainder. A [Selection]
-// pairs a finished [Box] with the unconsumed [Content].
+// A [Content] value represents a whole input, its exact remainder or a sequence
+// of prepared blocks. A [Selection] pairs a finished [Box] with the unconsumed
+// [Content].
 //
 // # Choose the input
 //
@@ -8,6 +9,10 @@
 // session and fitting backend. Pass a covered block to [NewContent]. Inspect
 // [Content.Items] and call [Item.Content] to extract a block or paragraph from
 // the available material without advancing its parent.
+//
+// [Execution.ProduceInterior] lets a producer group the host's own prepared
+// children into one sequence. The resulting binding preserves the original
+// paragraph identities. A sequence has no standalone layout root.
 //
 // For supplied paragraphs use [NewTextService]. [LayoutService.PrepareText]
 // takes literal UTF-8 and a resolved style. [LayoutService.PrepareGroup] accepts

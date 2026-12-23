@@ -138,36 +138,55 @@ func (r *hookRun) enter(key layout.Capability, inputs []Content) (*invocation, e
 	return &invocation{run: r, key: key, inputs: slices.Clone(inputs)}, nil
 }
 
-func (r *hookRun) produce(key layout.Capability) (out Content, err error) {
-	defer func() {
-		if err != nil {
-			out = Content{}
-			err = r.fail(&layout.ExtensionError{Capability: key, Op: "produce", Err: err})
-		}
-	}()
+// Both producer paths keep admission and result validation inside the same
+// invocation. The callback receives its own copies of the request data.
+func (r *hookRun) withProducer(key layout.Capability, call func(*invocation, ProducerBinding) error) error {
 	b, ok := r.state.producers[key]
 	if !ok {
-		return Content{}, layout.ErrInvalidCapability
+		return layout.ErrInvalidCapability
 	}
 	i, err := r.enter(key, b.Producer.data.inputs)
 	if err != nil {
-		return Content{}, err
+		return err
 	}
 	defer i.expire()
-	out, err = b.Callback.Produce(ProduceRequest{Context: r.ctx, Inputs: slices.Clone(i.inputs), Parameters: maps.Clone(b.Producer.data.parameters), Services: &preparationScope{i}})
-	if err = errors.Join(err, r.err, r.ctx.Err()); err != nil {
+	return call(i, b)
+}
+
+func (i *invocation) callProducer(b ProducerBinding, services PreparationServices) (Content, error) {
+	out, err := b.Callback.Produce(ProduceRequest{
+		Context: i.run.ctx, Inputs: slices.Clone(i.inputs),
+		Parameters: maps.Clone(b.Producer.data.parameters), Services: services,
+	})
+	if err = errors.Join(err, i.run.err, i.run.ctx.Err()); err != nil {
 		return Content{}, err
 	}
-	if !i.admits(out) || out.Empty() {
-		info, _ := out.Info()
-		return Content{}, failure("producer output", info.Root, ErrUnadmittedContent)
+	return out, nil
+}
+
+func (r *hookRun) produce(key layout.Capability) (Content, error) {
+	var out Content
+	err := r.withProducer(key, func(i *invocation, b ProducerBinding) error {
+		c, err := i.callProducer(b, &preparationScope{i})
+		if err != nil {
+			return err
+		}
+		if !i.admits(c) || c.Empty() {
+			info, _ := c.Info()
+			return failure("producer output", info.Root, ErrUnadmittedContent)
+		}
+		if _, err := r.service(c); err != nil {
+			return err
+		}
+		copy := *c.data
+		copy.producer = key
+		out = Content{&copy}
+		return nil
+	})
+	if err != nil {
+		return Content{}, r.fail(&layout.ExtensionError{Capability: key, Op: "produce", Err: err})
 	}
-	if _, err = r.service(out); err != nil {
-		return Content{}, err
-	}
-	copy := *out.data
-	copy.producer = key
-	return Content{&copy}, nil
+	return out, nil
 }
 
 func (r *hookRun) compose(key layout.Capability, q layout.ContainerRequest) (out Box, err error) {

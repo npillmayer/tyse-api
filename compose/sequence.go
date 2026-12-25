@@ -71,9 +71,20 @@ func (s *sequenceScope) issued(c Content) bool {
 
 func (s *sequenceScope) Check() error { return s.i.check() }
 
-// Sequence flattens only declarations issued by this scope. Membership is
-// local to one construction, so the producer can try alternative groupings.
+// Sequence concatenates blocks and groups, preserving each group's keeps.
 func (s *sequenceScope) Sequence(parts ...Content) (Content, error) {
+	return s.build(parts, false)
+}
+
+// Keep protects the whole sequence, including any nested groups.
+func (s *sequenceScope) Keep(parts ...Content) (Content, error) {
+	return s.build(parts, true)
+}
+
+// Only declarations from this invocation expand into leaves. Each issued
+// block stays whole and may appear once per construction, so the input count
+// bounds both the leaves and their disjoint ranges.
+func (s *sequenceScope) build(parts []Content, keepTogether bool) (Content, error) {
 	done, err := s.i.begin()
 	if err != nil {
 		return Content{}, err
@@ -85,15 +96,18 @@ func (s *sequenceScope) Sequence(parts ...Content) (Content, error) {
 		return fail(fmt.Errorf("%w: expected 1 to %d sequence members", ErrInvalidExtensionOutput, limit))
 	}
 	leaves := make([]Content, 0, len(parts))
+	var keeps []layout.ParagraphKeep
 	seen := make(map[Content]bool, len(parts))
 	for _, part := range parts {
 		group := []Content{part}
+		var nested []layout.ParagraphKeep
 		if part.Valid() && part.data.sequence != nil {
 			if part.data.sequence != s.id {
 				return fail(ErrUnadmittedContent)
 			}
-			group = part.data.logical
+			group, nested = part.data.logical, part.data.keeps
 		}
+		offset := len(leaves)
 		for _, leaf := range group {
 			if !s.issued(leaf) {
 				return fail(ErrUnadmittedContent)
@@ -104,9 +118,19 @@ func (s *sequenceScope) Sequence(parts ...Content) (Content, error) {
 			seen[leaf] = true
 			leaves = append(leaves, leaf)
 		}
+		if !keepTogether {
+			// Shift copies by the preceding leaf count. Adjacent ranges
+			// retain the break between them.
+			for _, k := range nested {
+				keeps = append(keeps, layout.ParagraphKeep{Start: offset + k.Start, End: offset + k.End})
+			}
+		}
+	}
+	if keepTogether {
+		keeps = []layout.ParagraphKeep{{Start: 0, End: len(leaves)}}
 	}
 	return Content{&contentData{
-		sequence: s.id, logical: leaves, producer: s.i.key, prepared: leaves[0].data.prepared,
+		sequence: s.id, logical: leaves, keeps: keeps, producer: s.i.key, prepared: leaves[0].data.prepared,
 	}}, nil
 }
 
@@ -122,21 +146,23 @@ func (s *sequenceScope) bind(host, out Content) (content.PreparedInterior, error
 		return content.PreparedInterior{}, fmt.Errorf("%w: sequence covers %d of %d children",
 			ErrInvalidExtensionOutput, len(leaves), len(s.i.inputs))
 	}
+	for j, leaf := range leaves {
+		if leaf != s.i.inputs[j] {
+			return content.PreparedInterior{}, fmt.Errorf("%w: expected original child %d", ErrInvalidExtensionOutput, j)
+		}
+	}
 	root, err := host.preparedInput()
 	if err != nil {
 		return content.PreparedInterior{}, err
 	}
 	children := make([]content.PreparedInput, len(leaves))
 	for j, leaf := range leaves {
-		if leaf != s.i.inputs[j] {
-			return content.PreparedInterior{}, fmt.Errorf("%w: expected original child %d", ErrInvalidExtensionOutput, j)
-		}
 		children[j], err = leaf.preparedInput()
 		if err != nil {
 			return content.PreparedInterior{}, err
 		}
 	}
-	return content.BindSequence(root, children...)
+	return content.BindSequenceWithKeeps(root, out.data.keeps, children...)
 }
 
 // Keep the input list fixed for the duration of this call, even when the

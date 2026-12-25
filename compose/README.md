@@ -19,7 +19,7 @@ import "github.com/npillmayer/tyse-api/compose"
 | Finished geometry, such as a chart | [`ResolveBox`](#place-a-box-in-a-document) | The paginator places the entire box. |
 | A formatter that needs the receiving width | [`ResolveContainer`](#reflow-a-warning-in-a-document) | The formatter builds one complete interior per trial. The paginator can defer it. |
 | New paragraphs for an empty host | [`ResolveStructure`](#let-a-warning-span-frames) | The paginator chooses among prefixes that respect your keeps. |
-| A marked section with its own paragraphs | [`Execution.ProduceInterior`](#return-the-authored-paragraphs) | The document fitter can break inside the original paragraphs. |
+| A marked section with its own paragraphs | [`Execution.ProduceInterior`](#return-the-authored-paragraphs) | The fitter excludes breaks inside keeps. The paginator chooses among the remaining alternatives. |
 | A queue and rectangles you control | [`flow.BlockFlow`](../flow/README.md) | You try and accept a prefix independently of document pagination. |
 
 ## Host setup
@@ -255,7 +255,12 @@ remain usable. Close `execution` and the borrowed services separately.
 ## Return the authored paragraphs
 
 Suppose a warning already contains three paragraphs, including a bold filename.
-Load it as ordinary HTML. An application can record the marked section in
+Use the scoped `Keep` operation to keep the first two together while
+preserving their text, inline styles and source ranges. For an empty
+section that needs new paragraphs, use [`compose.KeepTogether`](#let-a-warning-span-frames)
+with unprepared paragraph declarations during loading.
+
+Load the authored warning as ordinary HTML. An application can record the section in
 `ResolveBox` by returning an empty box, `false` and `nil`. Plan and prepare the
 document once. Find the section by its source in the residual main tree and
 retain its whole block as `host`. The [Go fixture](../internal/integration/authored_sequence_test.go)
@@ -299,10 +304,51 @@ page selection. For several markers, collect all bindings before assigning
 `cfg.Interiors`. Discard the set if any invocation fails. An empty slice
 selects ordinary HTML.
 
-Only `ProduceInterior` offers the scoped `Sequence` method. The producer
-can group the first two paragraphs and then combine that group with the
-third in an outer sequence. The result must contain every issued block exactly once
-in order. A fresh extraction, a foreign block or a group saved from a
+To keep the warning's first two paragraphs together, replace the callback
+above with this one. The third paragraph can still split across frames.
+
+```go
+callback := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
+    s, ok := r.Services.(interface {
+        Sequence(...compose.Content) (compose.Content, error)
+        Keep(...compose.Content) (compose.Content, error)
+    })
+    if !ok || len(r.Inputs) != 3 {
+        return compose.Content{}, errors.New("expected three warning paragraphs and keep support")
+    }
+    opening, err := s.Keep(r.Inputs[0], r.Inputs[1])
+    if err != nil { return compose.Content{}, err }
+    return s.Sequence(opening, r.Inputs[2])
+})
+```
+
+Only `ProduceInterior` offers these methods. Each call charges one unit
+of work. The producer groups blocks before it knows the frame size.
+Each paragraph still wraps at the receiving width. In the following
+shorthand, P1, P2 and P3 stand for the three issued blocks.
+
+| Declaration | Where the fitter can end a fragment inside the section |
+| --- | --- |
+| `Sequence(P1, P2, P3)` | At ordinary line and paragraph breaks |
+| `Sequence(Keep(P1), Keep(P2), P3)` | Between the two singletons, after P2 or inside P3 |
+| `Sequence(Keep(P1, P2), P3)` | After P2 or inside P3 |
+| `Keep(Keep(P1), Keep(P2), P3)` | None. The entire section must fit together. |
+
+`Sequence` preserves the keeps of its groups. An enclosing `Keep` covers
+every line of all its members and removes any break between inner keeps.
+See the [grouping tests](sequence_keep_test.go) for nested examples.
+
+Run the [Go example](sequence_example_test.go) from `tyse-api`. It uses
+the package's [fixed-cell test backend](compose_test.go). At 20 px of
+height the opening cannot fit. At 30 px the fitter offers the first two
+paragraphs together. At 40 px it also offers all three.
+
+```sh
+go test ./compose -run '^ExampleExecution_ProduceInterior$' -count=1 -v
+```
+
+The result must contain every issued block exactly once in order, including
+empty paragraphs. A fresh extraction, a foreign block or a group saved from a
 previous call fails with `ErrUnadmittedContent`. Empty groups, duplication
 and reordering fail with `ErrInvalidExtensionOutput`. Text preparation
 and nested producer calls are unavailable here. The title is just a
@@ -311,10 +357,19 @@ parameter in this example.
 Use `errors.As` with `*compose.Error` for the host and
 `*layout.ExtensionError` for the producer capability. The declaration
 remains inspectable via `Content.Items` after the callback.
-It has no independent layout root. The [native binding](../../pagelayout/content/README.md#bind-an-authored-interior)
-keeps the original paragraph owners and styles. The fitter chooses breaks
-at the offered width. The resulting `pagelayout.Sequence` holds selected
-pages for a span, long after the producer's service has expired.
+Passing a group to `Sequence` carries its keeps. Extracting an individual
+item returns its original block handle. The group has no independent
+layout root. The [native binding](../../pagelayout/content/README.md#bind-an-authored-interior)
+keeps the original paragraph owners and styles. The paginator chooses
+among legal prefixes. The resulting `pagelayout.Sequence` holds the
+selected pages of a span.
+
+A forced page break before P2 conflicts with a keep covering P1 and P2.
+[`NewPagination`](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow)
+rejects the combination before search. A short frame can instead defer
+the opening intact, including the section's top edge. If no template
+can take it, exhaustive search returns `SearchInfeasible`. See the
+[real-font results](../doc/B1.3-PLAN.md#real-warning) for two widths.
 
 ## Measure whole or remaining content
 

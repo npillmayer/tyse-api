@@ -6,10 +6,11 @@ as prepared `compose.Content` values. The extension combines them into
 **one new `Content` value for the element's interior**. The host retains
 its place in the document and its CSS decoration.
 
-The [B1.2 experiment](#b12--return-the-original-paragraphs-as-a-sequence)
-demonstrates this path in Go with the original authored paragraphs.
-The heading, keep and columns arrangement below remain design targets.
-The integration tests currently play the role of the application.
+**Implemented through [B1.3](#b13--keep-two-authored-paragraphs-together).**
+The Go producer can return the original authored paragraphs in order
+and keep some or all of them together. Integration tests play the role
+of the application. The two examples below show the eventual targets.
+The generated heading and the columns arrangement are still proposals.
 
 | Extension | Result constructed once per occurrence | What happens when the frame changes |
 | --- | --- | --- |
@@ -41,8 +42,9 @@ same immutable [`Content`](../compose/content.go).
 The fitter needs to know **where it may break**. An extension can decide
 **how to arrange the children** of an indivisible interior.
 
-The following operations are proposals, shown in pseudocode. All three
-return `Content` without choosing a width.
+The table uses shorthand. [`Execution.ProduceInterior`](../compose/README.md#return-the-authored-paragraphs)
+offers `Sequence` and `Keep` on the callback's services. Both return
+`Content` without choosing a width. `Arrange` is proposed.
 
 | Operation | What the result describes | Who acts on it |
 | --- | --- | --- |
@@ -51,7 +53,7 @@ return `Content` without choosing a width.
 | `Arrange(formatter, a, b, …)` | Ordered children and a reference to a user-defined formatter. | The formatter lays out the interior at the requested width. The paginator can place or defer the whole result. |
 
 `Sequence` and `Keep` are declarative. The fitter can inspect the
-constraints, offer alternative breaks and resume inside a paragraph.
+constraints, offer alternative breaks and resume inside an unkept paragraph.
 Grouping a sequence adds no CSS wrapper or spacing. A finished `VBox`
 already fixes the lines inside each child, even if it admits cuts between
 children. See the [worked comparison](CONTENT-IN-CONTENT.md).
@@ -105,9 +107,14 @@ the presentation shared by all such warnings.
 ```
 
 The producer receives three authored paragraphs, `P1`, `P2` and `P3`.
-Only the heading `H` needs new text preparation. Give it the title from
-`data-title`, a heavier weight derived from the section's text style
-and a fresh generated origin.
+Today it can return `Sequence(Keep(P1, P2), P3)`. The section opens
+with all of P1 and P2. The title is an unused parameter. The
+[measured example](#b13--keep-two-authored-paragraphs-together) uses
+a longer P2 to make the change in page breaks visible.
+
+**Proposed heading.** Only the heading `H` needs new text preparation.
+Give it the title from `data-title`, a heavier weight derived from the
+section's text style and a fresh generated origin.
 
 ```text
 H       = PrepareText("Warning", headingStyle, generatedOrigin)
@@ -117,16 +124,16 @@ warning = Sequence(opening, P2, P3)
 
 The existing [`ContentProducer`](../compose/hooks.go) receives
 `Inputs []Content`, string parameters and scoped services. It returns
-`(Content, error)`. [`ProduceInterior`](../compose/execution.go) offers
-`Sequence` for the supplied blocks. It currently rejects text preparation
-and nested producer calls. The full example above also needs support for
-a keep and a generated heading within the document preparation.
+`(Content, error)`. [`ProduceInterior`](../compose/execution.go) currently
+requires every supplied block exactly once in order and rejects text
+preparation and nested producer calls. The heading would need a way
+to join the prepared body.
 
 ### What the fitter sees
 
-Suppose the heading needs 24 px and the first paragraph 48 px at the
-current width. Lengthen `P2` to force a continuation. Here is one
-possible layout, measuring space inside the host.
+This is a hypothetical layout for the proposed heading. Suppose it
+needs 24 px and the first paragraph 48 px at the current width. Lengthen
+`P2` to force a continuation. The table measures space inside the host.
 
 | Frame | Fit decision | Material still to place |
 | --- | --- | --- |
@@ -153,12 +160,10 @@ demonstrates keeps and continuation for that case.
 unprepared declarations for [`content.Structure`](../../pagelayout/content/structure.go).
 Copying `P1` into such a declaration would give it a generated identity
 and a single text style, losing the association between the filename,
-its emphasis and the source bytes. The new operation must preserve
-the authored paragraph itself. For this example the engine could
-represent the sequence as `[H, P1, P2, P3]` with a keep over indices
-`[0, 2)`. Today's [binding](../../pagelayout/content/structure_binding.go)
-and [fitter checks](../../css-box-layout/layout/fit_snapshot.go) assume
-generated paragraph owners.
+its emphasis and the source bytes. The [authored binding](../../pagelayout/content/README.md#bind-an-authored-interior)
+preserves P1 itself. Both paths use the same [structural keep rules](../../css-box-layout/doc/Fitting.md#paragraph-keeps).
+Each host currently has one kind of paragraph owner. A generated heading
+and an authored body in the same host would mix the two.
 
 ## The columns formatter
 
@@ -323,13 +328,13 @@ the engine must track which service can lay out each constituent and keep
 all participating sessions alive through selection.
 
 **Structural fitting.** [TySE's renderer](../../tyse/internal/typeset/render.go)
-plans the document before preparing it. The [B1.2 binding](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow)
-fits that order. After preparation the application supplies the checked
-interiors in `PaginationConfig.Interiors`. The main fitter reads their
-child lists in a private copy of the root and bound hosts. It shares the
-original paragraph subtrees, preserving source order, anchors and planned
-breaks. The next step is to let it exclude breaks inside a keep while
-retaining exact continuations elsewhere.
+plans the document before preparing it. After preparation the application
+supplies the [checked bindings](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow)
+in `PaginationConfig.Interiors`. The main fitter reads their child lists
+and keeps in a private copy of the root and bound hosts. It shares the
+original paragraph subtrees, preserving source order and anchors.
+The fitter excludes breaks inside a keep. The paginator checks planned
+forced stops against that program and scores the legal alternatives.
 
 ## Ownership and acceptance
 
@@ -369,7 +374,8 @@ public API and CLI spelling once both examples work.
 | Milestones | Result to review before moving on |
 | --- | --- |
 | B1.1–B1.2 | A producer can return the authored body unchanged, with the same page breaks and painting as ordinary HTML. |
-| B1.3–B1.4 | The admonition adds a heading and survives a page break. This is a useful stopping point. |
+| B1.3 | The producer keeps two authored paragraphs together and leaves later breaks available. |
+| B1.4 | The admonition adds a heading and survives a page break. This is a useful stopping point. |
 | B1.5–B1.6 | A Go extension controls the arrangement of the host's own children during page search. |
 | B1.7–B1.8 | The two operations compose, and TySE can enable each extension per job. |
 
@@ -412,13 +418,33 @@ publication of the whole set. See the [complete results](B1.2-PLAN.md#6-prove-eq
 
 ### B1.3 — Keep two authored paragraphs together
 
-Return `Sequence(Keep(P1, P2), P3)`. Choose a frame where ordinary
-layout would break inside the opening. This tests the structural fitter
-without introducing a second source of prepared text.
+**Exit check passed.** The [producer](../internal/integration/authored_keep_pages_test.go)
+returns `Sequence(Keep(P1, P2), P3)`. Ordinary HTML and the flat sequence
+split P2 on page 1. With the keep, A occupies page 1 alone. The opening
+edge, P1 and all of P2 move together to page 2. B follows P3 on page 3.
 
-**Exit check.** The opening moves intact. The fitter still offers legal
-breaks in `P3`. A group too tall for every frame fails without losing
-content or indefinitely producing empty pages.
+| Frame in CSS px | Flat sequence resumes P2 at | Kept, default break on page 2 | Kept, page-only break on page 2 |
+| --- | --- | --- | --- |
+| 412 × 200 | Byte 136 | After P2 | After P2 |
+| 272 × 290 | Byte 143 | After P2 | Inside P3 at byte 22 |
+
+At 272 px the fitter offers **both** breaks. The default policy avoids
+two one-line split penalties. With `LossPolicy{Page: 1}` the longer
+prefix wins and the next page resumes at “separate device.” See the
+[measured pages and scores](B1.3-PLAN.md#real-warning).
+
+A forced break before P2 conflicts with the keep. `NewPagination`
+reports an error at P2 matching both `ErrInvalidRequest` and
+`layout.ErrUnsupportedFit`.
+With no conflicting break, both 150 px templates return `NoFit`
+after A. Exhaustive search reports `SearchInfeasible` and
+leaves the span entry available for retry. The flat controls succeed.
+
+Each producer ran once and yielded one accepted binding across both
+widths. The [replay checks](B1.3-PLAN.md#6-prove-the-change-with-real-fonts)
+delivered 26 selections twice after session closure. All 52 shipouts
+preserved text, styles, source coverage and glyphs, including the bold
+filename. Producer, acceptance and typography counters stayed fixed.
 
 ### B1.4 — Complete the admonition
 

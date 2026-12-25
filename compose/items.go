@@ -41,7 +41,8 @@ type ItemInfo struct {
 // are omitted; surviving children retain their original ordinals. A continued
 // descendant keeps its enclosing immediate item in the list without flattening.
 // An untouched child of a continued parent has Continued false.
-// A sequence exposes its original blocks in the declared order.
+// A sequence exposes its original blocks in the declared order. Keeps apply
+// to the sequence and introduce no extra items.
 //
 // Invalid content returns an error; exhausted content returns no items and no
 // error. Empty-looking children remain until their obligations are consumed.

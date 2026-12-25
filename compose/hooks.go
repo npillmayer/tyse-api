@@ -151,7 +151,7 @@ type IntrinsicFormatter interface {
 // PrepareGroup preserves the source identity of a complete [content.GroupInput].
 // Each call checks cancellation and charges work. All methods expire when the
 // callback returns. Failure rolls back preparations made by the invocation.
-// [Execution.ProduceInterior] offers a scoped Sequence method and disables
+// [Execution.ProduceInterior] offers scoped Sequence and Keep methods and disables
 // paragraph preparation and nested production for that call.
 type PreparationServices interface {
 	Check() error

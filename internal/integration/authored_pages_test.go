@@ -21,13 +21,19 @@ import (
 	renderot "github.com/npillmayer/typography/render/adapter/opentype"
 )
 
+// A frame size identifies one selection. The same width at a different
+// height can give the same line breaks but different page breaks.
+type authoredFrame struct{ width, height int }
+
+const authoredLineHeight = 29.296875 // CSS pixels for the pinned Gentium faces
+
 // Controls pass nil. The binding is the only change for a producer run.
-func authoredPageConfig(t *testing.T, run authoredRun, width int, interiors []content.PreparedInterior) pagelayout.PaginationConfig {
+func authoredPageConfig(t *testing.T, run authoredRun, size authoredFrame, interiors []content.PreparedInterior) pagelayout.PaginationConfig {
 	t.Helper()
 	markup := fmt.Sprintf(`<body><template id="sheet" data-type="page">
 <div style="width:520px;height:520px">
-  <div style="position:fixed;flow-from:main;left:0;top:0;width:%dpx;height:150px"></div>
-</div></template></body>`, width)
+  <div style="position:fixed;flow-from:main;left:0;top:0;width:%dpx;height:%dpx"></div>
+</div></template></body>`, size.width, size.height)
 	catalog, err := template.Load(strings.NewReader(markup), template.LoadOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +48,7 @@ func (run authoredRun) paginationConfig(catalog *template.Catalog, interiors []c
 	}
 }
 
-// Each width gets a fresh paginator and a single reusable page template.
+// Each size gets a fresh paginator and a single reusable page template.
 func selectAuthoredPages(t *testing.T, cfg pagelayout.PaginationConfig) *pagelayout.Sequence {
 	t.Helper()
 	paginator, err := pagelayout.NewPagination(cfg)
@@ -65,12 +71,23 @@ type authoredBreak struct {
 	role     string
 	lines    int
 	from, to uint64
+	tail     string // consumed but unpainted at the end of this fragment
+	suffix   string // still to be placed after this fragment
+}
+
+func completePart(role string, lines int, from, to uint64) authoredBreak {
+	return authoredBreak{role: role, lines: lines, from: from, to: to}
+}
+
+type authoredLayout struct {
+	size  authoredFrame
+	pages [][]authoredBreak
 }
 
 type authoredStory struct {
 	name, html, element string
 	roles, text         []string // in original group order
-	wide, narrow        [][]authoredBreak
+	layouts             []authoredLayout
 }
 
 // Give each run its own copy of the ordinary warning's expected breaks.
@@ -79,16 +96,18 @@ func authoredWarningStory() authoredStory {
 		name: "warning.html", html: authoredWarningHTML, element: "p",
 		roles: []string{"A", "P1", "P2", "P3", "B"},
 		text:  []string{backupBefore, authoredSave, authoredVerify, authoredStore, backupAfter},
-		wide: [][]authoredBreak{
-			{{"A", 1, 0, 51}, {"P1", 2, 0, 48}},
-			{{"P2", 4, 0, 166}},
-			{{"P3", 1, 0, 38}, {"B", 1, 0, 35}},
-		},
-		narrow: [][]authoredBreak{
-			{{"A", 2, 0, 51}, {"P1", 2, 0, 48}},
-			{{"P2", 5, 0, 143}},
-			{{"P2", 1, 143, 166}, {"P3", 2, 0, 38}},
-			{{"B", 2, 0, 35}},
+		layouts: []authoredLayout{
+			{authoredFrame{412, 150}, [][]authoredBreak{
+				{completePart("A", 1, 0, 51), completePart("P1", 2, 0, 48)},
+				{completePart("P2", 4, 0, 166)},
+				{completePart("P3", 1, 0, 38), completePart("B", 1, 0, 35)},
+			}},
+			{authoredFrame{272, 150}, [][]authoredBreak{
+				{completePart("A", 2, 0, 51), completePart("P1", 2, 0, 48)},
+				{{"P2", 5, 0, 143, " ", "you install the update."}},
+				{completePart("P2", 1, 143, 166), completePart("P3", 2, 0, 38)},
+				{completePart("B", 2, 0, 35)},
+			}},
 		},
 	}
 }
@@ -98,15 +117,17 @@ func TestAuthoredPages(t *testing.T) {
 		authoredWarningStory(),
 		{
 			name: "columns.html", html: authoredColumnsHTML, element: "div",
-			roles:  []string{"L", "R"},
-			text:   []string{authoredLeft, authoredRight},
-			wide:   [][]authoredBreak{{{"L", 1, 0, 28}, {"R", 1, 0, 45}}},
-			narrow: [][]authoredBreak{{{"L", 1, 0, 28}, {"R", 2, 0, 45}}},
+			roles: []string{"L", "R"},
+			text:  []string{authoredLeft, authoredRight},
+			layouts: []authoredLayout{
+				{authoredFrame{412, 150}, [][]authoredBreak{{completePart("L", 1, 0, 28), completePart("R", 1, 0, 45)}}},
+				{authoredFrame{272, 150}, [][]authoredBreak{{completePart("L", 1, 0, 28), completePart("R", 2, 0, 45)}}},
+			},
 		},
 	} {
 		t.Run(story.name, func(t *testing.T) {
 			for _, ref := range authoredReferences(t, story) {
-				t.Run(fmt.Sprintf("%dpx", ref.width), func(t *testing.T) {
+				t.Run(fmt.Sprintf("%dpx", ref.size.width), func(t *testing.T) {
 					compareAuthoredPages(t, "argument inspection", ref.ordinary, ref.inspected)
 				})
 			}
@@ -115,13 +136,11 @@ func TestAuthoredPages(t *testing.T) {
 }
 
 type authoredReference struct {
-	width               int
-	want                [][]authoredBreak
+	authoredLayout
 	ordinary, inspected []authoredPage
 }
 
-// Keep both ordinary loads independent of the producer and its return value.
-func authoredReferences(t *testing.T, story authoredStory) []authoredReference {
+func ordinaryAuthoredRun(t *testing.T, story authoredStory) authoredRun {
 	t.Helper()
 	doc, err := content.Load(strings.NewReader(story.html), content.LoadOptions{SourceName: story.name})
 	if err != nil {
@@ -129,7 +148,13 @@ func authoredReferences(t *testing.T, story authoredStory) []authoredReference {
 	}
 	control := prepareAuthored(t, doc)
 	checkAuthoredParagraphs(t, control, story.text)
+	return control
+}
 
+// Keep both ordinary loads independent of the producer and its return value.
+func authoredReferences(t *testing.T, story authoredStory) []authoredReference {
+	t.Helper()
+	control := ordinaryAuthoredRun(t, story)
 	doc, seen, err := observeAuthored(story.name, story.html)
 	if err != nil {
 		t.Fatal(err)
@@ -141,13 +166,11 @@ func authoredReferences(t *testing.T, story authoredStory) []authoredReference {
 	}
 	inspectAuthoredArguments(t, observed, seen, story.element, args)
 
-	ordinary := retainAuthoredPages(t, control, story.roles, nil)
-	inspected := retainAuthoredPages(t, observed, story.roles, nil)
-	refs := []authoredReference{{width: 412, want: story.wide}, {width: 272, want: story.narrow}}
-	for i := range refs {
-		ref := &refs[i]
-		ref.ordinary = ordinary.replay(t, ref.width, ref.want)
-		ref.inspected = inspected.replay(t, ref.width, ref.want)
+	ordinary := retainAuthoredPages(t, control, story, nil)
+	inspected := retainAuthoredPages(t, observed, story, nil)
+	refs := make([]authoredReference, len(story.layouts))
+	for i, want := range story.layouts {
+		refs[i] = authoredReference{want, ordinary.replay(t, want), inspected.replay(t, want)}
 	}
 	return refs
 }
@@ -159,21 +182,40 @@ type authoredPageGroup struct {
 	input content.GroupInput
 }
 
-type authoredSelection struct {
-	sequences map[int]*pagelayout.Sequence
-	host      layout.BoxSourceRef
-	groups    map[layout.BoxSourceRef]authoredPageGroup
+type authoredSources struct {
+	host   layout.BoxSourceRef
+	groups map[layout.BoxSourceRef]authoredPageGroup
 }
 
-func retainAuthoredPages(t *testing.T, run authoredRun, roles []string, interiors []content.PreparedInterior) authoredSelection {
+type authoredSelection struct {
+	authoredSources
+	sequences map[authoredFrame]*pagelayout.Sequence
+}
+
+func retainAuthoredPages(t *testing.T, run authoredRun, story authoredStory, interiors []content.PreparedInterior) authoredSelection {
 	t.Helper()
-	out := authoredSelection{
-		sequences: map[int]*pagelayout.Sequence{
-			412: selectAuthoredPages(t, authoredPageConfig(t, run, 412, interiors)),
-			272: selectAuthoredPages(t, authoredPageConfig(t, run, 272, interiors)),
-		},
-		groups: make(map[layout.BoxSourceRef]authoredPageGroup),
+	selected := collectAuthoredPages(t, run, story, interiors, nil)
+	run.seal(t)
+	return selected
+}
+
+// Keep the session open until every search using this preparation has run.
+func collectAuthoredPages(t *testing.T, run authoredRun, story authoredStory, interiors []content.PreparedInterior, policy *pagelayout.LossPolicy) authoredSelection {
+	t.Helper()
+	sequences := make(map[authoredFrame]*pagelayout.Sequence)
+	for _, trial := range story.layouts {
+		if _, exists := sequences[trial.size]; exists {
+			t.Fatalf("duplicate frame size %+v", trial.size)
+		}
+		cfg := authoredPageConfig(t, run, trial.size, interiors)
+		cfg.Policy = policy
+		sequences[trial.size] = selectAuthoredPages(t, cfg)
 	}
+	return authoredSelection{originalAuthoredSources(t, run, story), sequences}
+}
+
+func (run authoredRun) seal(t *testing.T) {
+	t.Helper()
 	if err := run.session.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -184,8 +226,13 @@ func retainAuthoredPages(t *testing.T, run authoredRun, roles []string, interior
 			t.Errorf("delivery called typography services: %v to %v", before, after)
 		}
 	})
+}
 
-	// Identify the host independently of the observer, after selection.
+// Identify the host and paragraph owners independently of the observer.
+// Direct fits and selected pages must refer back to the same original text.
+func originalAuthoredSources(t *testing.T, run authoredRun, story authoredStory) authoredSources {
+	t.Helper()
+	out := authoredSources{groups: make(map[layout.BoxSourceRef]authoredPageGroup)}
 	children, err := run.prepared.Children(run.doc.Residual().Root, content.FitContinuation{})
 	if err != nil {
 		t.Fatal(err)
@@ -207,15 +254,15 @@ func retainAuthoredPages(t *testing.T, run authoredRun, roles []string, interior
 		}
 	}
 	groups := run.doc.Groups(run.doc.Residual().Tree)
-	if !out.host.Valid() || len(groups) != len(roles) {
+	if !out.host.Valid() || len(groups) != len(story.roles) {
 		t.Fatal("missing host or unexpected group count")
 	}
 	for i, g := range groups {
 		input, ok := run.prepared.Input(g.Group)
 		if !ok {
-			t.Fatalf("no prepared group for %s", roles[i])
+			t.Fatalf("no prepared group for %s", story.roles[i])
 		}
-		out.groups[g.Group.SourceIdentity()] = authoredPageGroup{roles[i], input}
+		out.groups[g.Group.SourceIdentity()] = authoredPageGroup{story.roles[i], input}
 	}
 	return out
 }
@@ -236,7 +283,8 @@ type authoredBox struct {
 
 type authoredPart struct {
 	authoredBreak
-	path       string
+	path, text string
+	styles     []content.TextStyleSpan // full paragraph, in processed bytes
 	complete   bool
 	x, y       float32 // page-local CSS pixels
 	coverage   []authoredCoverage
@@ -258,10 +306,10 @@ type authoredGlyph struct {
 	x, y  float64 // page-local big points
 }
 
-func (s authoredSelection) replay(t *testing.T, width int, want [][]authoredBreak) []authoredPage {
+func (s authoredSelection) replay(t *testing.T, want authoredLayout) []authoredPage {
 	t.Helper()
-	first := s.deliver(t, width, want)
-	compareAuthoredPages(t, "replay", first, s.deliver(t, width, want))
+	first := s.deliver(t, want)
+	compareAuthoredPages(t, "replay", first, s.deliver(t, want))
 	return first
 }
 
@@ -283,9 +331,10 @@ func compareAuthoredPages(t *testing.T, operation string, a, b []authoredPage) {
 		for j, p := range page.parts {
 			q := other.parts[j]
 			at := where + ", " + p.role
-			if p.authoredBreak != q.authoredBreak || p.path != q.path || p.complete != q.complete || p.x != q.x || p.y != q.y {
+			if p.authoredBreak != q.authoredBreak || p.path != q.path || p.text != q.text || p.complete != q.complete || p.x != q.x || p.y != q.y {
 				t.Fatalf("%s: source, break or position changed", at)
 			}
+			compareAuthoredItems(t, at, "style", p.styles, q.styles)
 			compareAuthoredItems(t, at, "coverage", p.coverage, q.coverage)
 			compareAuthoredItems(t, at, "line", p.linesDrawn, q.linesDrawn)
 			compareAuthoredItems(t, at, "glyph", p.glyphs, q.glyphs)
@@ -305,20 +354,24 @@ func compareAuthoredItems[T comparable](t *testing.T, where, kind string, a, b [
 	}
 }
 
-func (s authoredSelection) deliver(t *testing.T, width int, want [][]authoredBreak) []authoredPage {
+func (s authoredSelection) deliver(t *testing.T, want authoredLayout) []authoredPage {
 	t.Helper()
+	seq := s.sequences[want.size]
+	if seq == nil {
+		t.Fatalf("no selection for frame %+v", want.size)
+	}
 	var pages []authoredPage
 	ends := make(map[layout.BoxSourceRef]layout.ParagraphPosition)
-	report, err := s.sequences[width].Shipout(t.Context(), func(page *pagelayout.Page) error {
+	report, err := seq.Shipout(t.Context(), func(page *pagelayout.Page) error {
 		i := len(pages)
-		if i >= len(want) || page.Number() != uint64(i+1) || page.Template() != "sheet" {
+		if i >= len(want.pages) || page.Number() != uint64(i+1) || page.Template() != "sheet" {
 			t.Fatalf("unexpected page %d, template %q", page.Number(), page.Template())
 		}
-		pages = append(pages, s.readPage(t, page, width, want[i], ends))
+		pages = append(pages, s.readPage(t, page, want.size, want.pages[i], ends))
 		return nil
 	})
-	if err != nil || !report.Complete() || len(pages) != len(want) {
-		t.Fatalf("delivered %d of %d pages: %v, %v", len(pages), len(want), report, err)
+	if err != nil || !report.Complete() || len(pages) != len(want.pages) {
+		t.Fatalf("delivered %d of %d pages: %v, %v", len(pages), len(want.pages), report, err)
 	}
 	for id, group := range s.groups {
 		if ends[id].Offset != uint64(len(group.input.Text)) {
@@ -328,7 +381,7 @@ func (s authoredSelection) deliver(t *testing.T, width int, want [][]authoredBre
 	return pages
 }
 
-func (s authoredSelection) readPage(t *testing.T, page *pagelayout.Page, width int, want []authoredBreak,
+func (s authoredSources) readPage(t *testing.T, page *pagelayout.Page, size authoredFrame, want []authoredBreak,
 	ends map[layout.BoxSourceRef]layout.ParagraphPosition) authoredPage {
 	t.Helper()
 	var out authoredPage
@@ -346,7 +399,7 @@ func (s authoredSelection) readPage(t *testing.T, page *pagelayout.Page, width i
 			return nil
 		},
 		Frame: func(f template.FrameInfo) error {
-			frame := layout.Rect{W: float32(width), H: 150}
+			frame := layout.Rect{W: float32(size.width), H: float32(size.height)}
 			if !pageSeen || frameSeen || len(frames) != 1 || f != frames[0].Frame ||
 				f.ID != 1 || f.Flow != "main" || f.BorderBox != frame || f.ContentBox != frame {
 				t.Fatalf("page %d: unexpected main frame %+v", page.Number(), f)
@@ -378,10 +431,10 @@ func (s authoredSelection) readPage(t *testing.T, page *pagelayout.Page, width i
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !frameSeen || len(out.parts) != len(want) {
-		t.Fatalf("page %d: frame=%t, got %d paragraphs, want %d", page.Number(), frameSeen, len(out.parts), len(want))
+	if !frameSeen {
+		t.Fatalf("page %d: missing main frame", page.Number())
 	}
-	checkAuthoredLayout(t, width, want, out.parts, host, rect)
+	checkAuthoredLayout(t, size.width, want, out.parts, host, rect)
 
 	// These fixtures have no atomics, hence one glyph submission per
 	// paragraph, in the same order as the neutral walk.
@@ -396,7 +449,7 @@ func (s authoredSelection) readPage(t *testing.T, page *pagelayout.Page, width i
 		t.Fatalf("page %d: got %d glyph submissions for %d paragraphs", page.Number(), len(draws), len(out.parts))
 	}
 	for i, draw := range draws {
-		out.parts[i].checkGlyphs(t, width, selected[i], draw)
+		out.parts[i].checkGlyphs(t, size.width, selected[i], draw)
 	}
 	return out
 }
@@ -406,7 +459,9 @@ func (s authoredSelection) readPage(t *testing.T, page *pagelayout.Page, width i
 func checkAuthoredLayout(t *testing.T, width int, want []authoredBreak, parts []authoredPart,
 	host content.FitContainer, rect layout.Rect) {
 	t.Helper()
-	const line = 29.296875 // CSS pixels for the pinned Gentium faces
+	if len(parts) != len(want) || len(parts) == 0 {
+		t.Fatalf("got %d paragraphs, want %d", len(parts), len(want))
+	}
 	var y float32
 	var wrapper warningWrapper
 	for i, expected := range want {
@@ -415,7 +470,7 @@ func checkAuthoredLayout(t *testing.T, width int, want []authoredBreak, parts []
 			t.Fatalf("%s: selected %+v, want %+v", p.path, p.authoredBreak, expected)
 		}
 		var x float32
-		if p.role == "P1" {
+		if p.role == "P1" && p.from == 0 {
 			wrapper.first, wrapper.y = true, y
 			y += 17
 		}
@@ -425,8 +480,8 @@ func checkAuthoredLayout(t *testing.T, width int, want []authoredBreak, parts []
 		if p.x != x || p.y != y {
 			t.Fatalf("%s at (%g,%g), want (%g,%g) CSS px", p.role, p.x, p.y, x, y)
 		}
-		y += float32(p.lines) * line
-		if p.role == "P3" {
+		y += float32(p.lines) * authoredLineHeight
+		if p.role == "P3" && p.complete {
 			wrapper.last = true
 			y += 17
 		}
@@ -443,11 +498,11 @@ func checkAuthoredLayout(t *testing.T, width int, want []authoredBreak, parts []
 	case wrapper.height > 0:
 		checkWarningWrapper(t, warningFrame{width: width, wrapper: wrapper}, host, rect)
 	case host.Box.Valid():
-		t.Fatal("warning wrapper continued past P3")
+		t.Fatal("warning decoration outside P1–P3")
 	}
 }
 
-func (s authoredSelection) readParagraph(t *testing.T, p paint.Paragraph,
+func (s authoredSources) readParagraph(t *testing.T, p paint.Paragraph,
 	ends map[layout.BoxSourceRef]layout.ParagraphPosition) (authoredPart, prep.FragmentGroup) {
 	t.Helper()
 	fragment, err := prep.InspectFragment(p.Fragment)
@@ -465,6 +520,8 @@ func (s authoredSelection) readParagraph(t *testing.T, p paint.Paragraph,
 		g.Input.Source != original.Source || g.Input.Text != original.Text || g.Input.Generated.Valid() {
 		t.Fatalf("selected paragraph at %s lost its original group or owner", g.Input.Source.Path)
 	}
+	compareAuthoredItems(t, source.role, "source style", original.Styles, g.Input.Styles)
+	compareAuthoredItems(t, source.role, "source paint", original.Paint, g.Input.Paint)
 
 	from, to := p.Info.From, p.Info.To
 	length := uint64(len(original.Text))
@@ -474,8 +531,9 @@ func (s authoredSelection) readParagraph(t *testing.T, p paint.Paragraph,
 	}
 	ends[id] = to
 	part := authoredPart{
-		authoredBreak: authoredBreak{source.role, g.Info.Lines, from.Offset, to.Offset},
-		path:          original.Source.Path, complete: p.Info.Complete, x: p.PageX, y: p.PageY,
+		authoredBreak: authoredBreak{role: source.role, lines: g.Info.Lines, from: from.Offset, to: to.Offset},
+		path:          original.Source.Path, text: g.Input.Text[from.Offset:to.Offset], styles: g.Input.Styles,
+		complete: p.Info.Complete, x: p.PageX, y: p.PageY,
 	}
 	part.checkCoverage(t, original, g.Coverage)
 	return part, g
@@ -509,18 +567,10 @@ func (p *authoredPart) checkCoverage(t *testing.T, original content.GroupInput, 
 		p.coverage = append(p.coverage, authoredCoverage{c.Source.Path, c.Range, c.Coverage})
 		end = c.End
 	}
-	// The narrow P2 prefix consumes the space before "you" without
-	// painting it. The next occurrence starts after that space.
-	wantTail := ""
-	if !p.complete {
-		wantTail = " "
-		if p.role != "P2" || original.Text[p.to:] != "you install the update." {
-			t.Fatalf("%s: unexpected remainder at byte %d", p.role, p.to)
-		}
-	}
-	if tail := original.Text[end:p.to]; tail != wantTail {
-		t.Fatalf("%s: unexpected unpainted tail %q at [%d,%d)", p.role, tail, end, p.to)
-	}
+	// Compare both facts with the fixture's literal break. A consumed
+	// space may be absent from paint but must never reappear in the suffix.
+	p.tail = original.Text[end:p.to]
+	p.suffix = original.Text[p.to:]
 }
 
 // All fixture text is left-to-right. Match each submitted glyph to its
@@ -535,12 +585,16 @@ func (p *authoredPart) checkGlyphs(t *testing.T, width int, group prep.FragmentG
 	p.glyphs = readAuthoredGlyphs(t, draw)
 	frozen := group.Paragraph.Frozen()
 	measure := .75 * (float64(width) - 2*float64(p.x)) // symmetric horizontal insets
+	const lineHeightBP = .75 * authoredLineHeight
 	next, filenameBytes := 0, 0
 	for _, selected := range group.Paragraph.Lines() {
 		line, ok := r.Line(selected.Index)
 		if !ok || line.Glyphs.Start != next || line.TargetWidth != measure || line.X != selected.X ||
 			line.Top != selected.Top || line.Baseline != selected.Baseline || line.Height != selected.Height {
 			t.Fatalf("%s: unexpected line %d: %+v", p.role, selected.Index, line)
+		}
+		if line.X != 0 || line.Top != float64(len(p.linesDrawn))*lineHeightBP || line.Height != lineHeightBP {
+			t.Fatalf("%s: unexpected paragraph-local line geometry in bp: %+v", p.role, line)
 		}
 		p.linesDrawn = append(p.linesDrawn, line)
 		h := selected.Horizontal

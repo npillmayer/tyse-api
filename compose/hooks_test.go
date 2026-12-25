@@ -74,6 +74,7 @@ func TestHookFormatterTrialsAndScopedServices(t *testing.T) {
 	measures, layouts := 0, 0
 	f := hookFormatter{compose: func(r compose.ComposeRequest) (compose.Box, error) {
 		layouts++
+		checkNoGrouping(t, r.Services)
 		saved = r.Services
 		if err := s.Close(); !errors.Is(err, compose.ErrServiceBusy) {
 			t.Fatal("borrowed close during invocation", err)
@@ -88,6 +89,7 @@ func TestHookFormatterTrialsAndScopedServices(t *testing.T) {
 		return twoColumns(r)
 	}, measure: func(r compose.MeasureRequest) (layout.IntrinsicWidths, error) {
 		measures++
+		checkNoGrouping(t, r.Services)
 		if _, ok := r.Services.(compose.LayoutServices); ok {
 			t.Fatal("measurement grants layout")
 		}

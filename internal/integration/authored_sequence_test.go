@@ -153,7 +153,7 @@ func (a authoredProduction) bind(t *testing.T, ctx context.Context, maxWork uint
 
 // Never pass an absent or partial set to the paginator. An empty slice would
 // silently select ordinary HTML and produce the same reference pages.
-func (a authoredProduction) selectWarning(t *testing.T, roles []string, callback compose.ProducerFunc) (authoredSelection, error) {
+func (a authoredProduction) selectWarning(t *testing.T, story authoredStory, callback compose.ProducerFunc) (authoredSelection, error) {
 	t.Helper()
 	interiors, err := a.bind(t, t.Context(), 0, callback)
 	if err != nil {
@@ -168,7 +168,7 @@ func (a authoredProduction) selectWarning(t *testing.T, roles []string, callback
 	for i := range a.occurrences {
 		a.occurrences[i].checkCounts(t, 1, 1)
 	}
-	return retainAuthoredPages(t, a.run, roles, interiors), nil
+	return retainAuthoredPages(t, a.run, story, interiors), nil
 }
 
 func TestAuthoredSequence(t *testing.T) {
@@ -177,7 +177,7 @@ func TestAuthoredSequence(t *testing.T) {
 	for _, shape := range []string{"flat", "left", "right"} {
 		t.Run(shape, func(t *testing.T) {
 			a := warningProduction(t, story)
-			retained, err := a.selectWarning(t, story.roles, func(r compose.ProduceRequest) (compose.Content, error) {
+			retained, err := a.selectWarning(t, story, func(r compose.ProduceRequest) (compose.Content, error) {
 				checkAuthoredArgumentParagraphs(t, a.run, r.Inputs, story.element, story.text[1:4])
 				s := r.Services.(authoredSequenceBuilder)
 				p1, p2, p3 := r.Inputs[0], r.Inputs[1], r.Inputs[2]
@@ -204,8 +204,8 @@ func TestAuthoredSequence(t *testing.T) {
 			p := &a.occurrences[0]
 			p.checkCounts(t, 1, 1)
 			for _, ref := range refs {
-				t.Run(fmt.Sprintf("%dpx", ref.width), func(t *testing.T) {
-					got := retained.replay(t, ref.width, ref.want)
+				t.Run(fmt.Sprintf("%dpx", ref.size.width), func(t *testing.T) {
+					got := retained.replay(t, ref.authoredLayout)
 					compareAuthoredPages(t, "sequence vs ordinary HTML", ref.ordinary, got)
 					compareAuthoredPages(t, "sequence vs inspected arguments", ref.inspected, got)
 					p.checkCounts(t, 1, 1)
@@ -239,7 +239,7 @@ func TestAuthoredSequenceProducerFailure(t *testing.T) {
 	story := authoredWarningStory()
 	a := warningProduction(t, story)
 	stop := errors.New("stop before pagination")
-	out, err := a.selectWarning(t, story.roles, func(r compose.ProduceRequest) (compose.Content, error) {
+	out, err := a.selectWarning(t, story, func(r compose.ProduceRequest) (compose.Content, error) {
 		checkAuthoredArgumentParagraphs(t, a.run, r.Inputs, story.element, story.text[1:4])
 		return compose.Content{}, stop
 	})
@@ -255,7 +255,9 @@ func flatWarning(r compose.ProduceRequest) (compose.Content, error) {
 }
 
 func TestAuthoredSequenceForeignPreparation(t *testing.T) {
-	a := warningProduction(t, authoredWarningStory())
+	story := authoredWarningStory()
+	story.layouts = append(story.layouts, flatOpeningLayouts()...)
+	a := warningProduction(t, story)
 	interiors, err := a.bind(t, t.Context(), 0, flatWarning)
 	if err != nil || len(interiors) != 1 {
 		t.Fatalf("binding failed: %v", err)
@@ -264,10 +266,10 @@ func TestAuthoredSequenceForeignPreparation(t *testing.T) {
 	// fail through the very configuration path used by the comparison.
 	other := prepareAuthoredContent(t, a.run.doc)
 	other.plan = a.run.plan
-	for _, width := range []int{412, 272} {
-		cfg := authoredPageConfig(t, other, width, interiors)
+	for _, trial := range story.layouts {
+		cfg := authoredPageConfig(t, other, trial.size, interiors)
 		if r, err := pagelayout.NewPagination(cfg); r != nil || !errors.Is(err, pagelayout.ErrInvalidRequest) || !errors.Is(err, content.ErrInvalidPreparation) {
-			t.Fatalf("%d px: foreign binding dropped or accepted: %v", width, err)
+			t.Fatalf("%+v: foreign binding dropped or accepted: %v", trial.size, err)
 		}
 	}
 	a.occurrences[0].checkCounts(t, 1, 1)

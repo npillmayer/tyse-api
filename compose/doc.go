@@ -10,9 +10,11 @@
 // [Content.Items] and call [Item.Content] to extract a block or paragraph from
 // the available material without advancing its parent.
 //
-// [Execution.ProduceInterior] lets a producer group the host's own prepared
-// children into one sequence. The resulting binding preserves the original
-// paragraph identities. A sequence has no standalone layout root.
+// [Execution.ProduceInterior] offers a producer two scoped operations.
+// Sequence groups the host's own prepared children and preserves any keeps.
+// Keep requires all lines of its paragraphs to fit together. The resulting
+// binding preserves the original paragraph identities. Only the host supplies
+// a layout root for the sequence.
 //
 // For supplied paragraphs use [NewTextService]. [LayoutService.PrepareText]
 // takes literal UTF-8 and a resolved style. [LayoutService.PrepareGroup] accepts

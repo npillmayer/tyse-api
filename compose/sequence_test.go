@@ -11,10 +11,33 @@ import (
 	"github.com/npillmayer/tyse-api/compose"
 )
 
-// Only an interior producer should receive this additional operation.
+// Only an interior producer should receive these additional operations.
 type sequenceBuilder interface {
 	compose.PreparationServices
 	Sequence(...compose.Content) (compose.Content, error)
+	Keep(...compose.Content) (compose.Content, error)
+}
+
+type sequenceOperation func(sequenceBuilder, ...compose.Content) (compose.Content, error)
+
+func testSequenceOperations(t *testing.T, test func(*testing.T, sequenceOperation)) {
+	t.Helper()
+	t.Run("Sequence", func(t *testing.T) { test(t, sequenceBuilder.Sequence) })
+	t.Run("Keep", func(t *testing.T) { test(t, sequenceBuilder.Keep) })
+}
+
+func checkNoGrouping(t *testing.T, services any) {
+	t.Helper()
+	if _, ok := services.(interface {
+		Sequence(...compose.Content) (compose.Content, error)
+	}); ok {
+		t.Fatalf("%T offers Sequence outside interior production", services)
+	}
+	if _, ok := services.(interface {
+		Keep(...compose.Content) (compose.Content, error)
+	}); ok {
+		t.Fatalf("%T offers Keep outside interior production", services)
+	}
 }
 
 func sequenceInputs(t *testing.T, host compose.Content) []compose.Content {
@@ -55,6 +78,11 @@ func sequenceExecution(t *testing.T, cfg compose.ExecutionConfig, inputs []compo
 func checkSequenceFailure(t *testing.T, e *compose.Execution, host compose.Content, p compose.Producer, want error) {
 	t.Helper()
 	out, err := e.ProduceInterior(t.Context(), host, p)
+	checkSequenceError(t, host, p, out, err, want)
+}
+
+func checkSequenceError(t *testing.T, host compose.Content, p compose.Producer, out content.PreparedInterior, err, want error) {
+	t.Helper()
 	var extension *layout.ExtensionError
 	var location *compose.Error
 	info, _ := host.Info()
@@ -68,7 +96,7 @@ func checkSequenceFailure(t *testing.T, e *compose.Execution, host compose.Conte
 const sequenceSection = `<section><p id="a">A<strong>B</strong></p><p id="b">AB</p><p id="c"></p></section>`
 
 func TestSequenceGroupingAndInspection(t *testing.T) {
-	for _, shape := range []string{"flat", "left", "right"} {
+	for _, shape := range []string{"flat", "left", "right", "kept"} {
 		t.Run(shape, func(t *testing.T) {
 			f := newFixture(t, sequenceSection)
 			host := childContent(t, f.whole, 0)
@@ -94,6 +122,8 @@ func TestSequenceGroupingAndInspection(t *testing.T) {
 				switch shape {
 				case "flat":
 					result, err = saved.Sequence(r.Inputs...)
+				case "kept":
+					result, err = saved.Keep(r.Inputs...)
 				case "left":
 					var left compose.Content
 					left, err = saved.Sequence(a, b)
@@ -121,6 +151,9 @@ func TestSequenceGroupingAndInspection(t *testing.T) {
 			}
 			if _, err := saved.Sequence(inputs...); !errors.Is(err, compose.ErrExpiredInvocation) {
 				t.Fatalf("sequence service survived the call: %v", err)
+			}
+			if got, err := saved.Keep(inputs...); got.Valid() || !errors.Is(err, compose.ErrExpiredInvocation) {
+				t.Fatalf("keep service survived the call: %v", err)
 			}
 			if err := errors.Join(e.Close(), f.service.Close(), f.session.Close()); err != nil {
 				t.Fatal(err)
@@ -181,6 +214,10 @@ func TestSequenceChecksHostBeforeCallback(t *testing.T) {
 }
 
 func TestSequenceCoverage(t *testing.T) {
+	testSequenceOperations(t, checkSequenceCoverage)
+}
+
+func checkSequenceCoverage(t *testing.T, build sequenceOperation) {
 	f := newFixture(t, sequenceSection+`<section><p>AB</p><p>AB</p><p></p></section>`)
 	host := childContent(t, f.whole, 0)
 	args := sequenceInputs(t, host)
@@ -200,6 +237,7 @@ func TestSequenceCoverage(t *testing.T) {
 	}{
 		{"empty", nil, compose.ErrInvalidExtensionOutput},
 		{"omission", []compose.Content{a, c}, compose.ErrInvalidExtensionOutput},
+		{"missing empty paragraph", []compose.Content{a, b}, compose.ErrInvalidExtensionOutput},
 		{"extra", []compose.Content{a, b, c, a}, compose.ErrInvalidExtensionOutput},
 		{"duplicate", []compose.Content{a, a, c}, compose.ErrInvalidExtensionOutput},
 		{"swapped", []compose.Content{b, a, c}, compose.ErrInvalidExtensionOutput},
@@ -212,7 +250,7 @@ func TestSequenceCoverage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := compose.ExecutionConfig{Services: []*compose.LayoutService{f.service}}
 			e, p := sequenceExecution(t, cfg, args, func(r compose.ProduceRequest) (compose.Content, error) {
-				return r.Services.(sequenceBuilder).Sequence(tc.parts...)
+				return build(r.Services.(sequenceBuilder), tc.parts...)
 			})
 			checkSequenceFailure(t, e, host, p, tc.want)
 		})
@@ -241,17 +279,20 @@ func TestSequenceFailedServicesPreventPublication(t *testing.T) {
 		want error
 	}{
 		{"overlap", compose.ErrInvalidExtensionOutput},
+		{"keep overlap", compose.ErrInvalidExtensionOutput},
+		{"empty keep", compose.ErrInvalidExtensionOutput},
 		{"prepare text", layout.ErrUnsupportedCapability},
 		{"prepare group", layout.ErrUnsupportedCapability},
 		{"nested producer", layout.ErrUnsupportedCapability},
 		{"budget", layout.ErrWorkLimit},
+		{"keep budget", layout.ErrWorkLimit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := compose.ExecutionConfig{
 				Services: []*compose.LayoutService{f.service}, TextService: text,
 				Producers: []compose.ProducerBinding{{Producer: nested, Callback: never}},
 			}
-			if tc.name == "budget" {
+			if tc.want == layout.ErrWorkLimit {
 				cfg.MaxWork = 2 // enter the producer and construct one sequence
 			}
 			e, p := sequenceExecution(t, cfg, args, func(r compose.ProduceRequest) (compose.Content, error) {
@@ -262,17 +303,23 @@ func TestSequenceFailedServicesPreventPublication(t *testing.T) {
 				}
 				var bad compose.Content
 				switch tc.name {
-				case "overlap":
+				case "overlap", "keep overlap":
 					var left, right compose.Content
 					left, err = s.Sequence(args[0], args[1])
 					if err != nil {
 						t.Fatal(err)
 					}
-					right, err = s.Sequence(args[1], args[2])
+					right, err = s.Keep(args[1], args[2])
 					if err != nil {
 						t.Fatal(err)
 					}
-					bad, err = s.Sequence(left, right)
+					if tc.name == "keep overlap" {
+						bad, err = s.Keep(left, right)
+					} else {
+						bad, err = s.Sequence(left, right)
+					}
+				case "empty keep":
+					bad, err = s.Keep()
 				case "prepare text":
 					bad, err = s.PrepareText(labelRequest("Heading"))
 				case "prepare group":
@@ -281,6 +328,8 @@ func TestSequenceFailedServicesPreventPublication(t *testing.T) {
 					bad, err = s.Produce(nested)
 				case "budget":
 					bad, err = s.Sequence(args[0])
+				case "keep budget":
+					bad, err = s.Keep(args[0])
 				}
 				if bad.Valid() || !errors.Is(err, tc.want) || !errors.Is(s.Check(), tc.want) {
 					t.Fatalf("scoped operation did not preserve %v: %v", tc.want, err)
@@ -293,22 +342,32 @@ func TestSequenceFailedServicesPreventPublication(t *testing.T) {
 }
 
 func TestSequenceProductionErrors(t *testing.T) {
+	testSequenceOperations(t, checkSequenceProductionErrors)
+}
+
+func checkSequenceProductionErrors(t *testing.T, build sequenceOperation) {
 	f := newFixture(t, sequenceSection+`<section><div><p>Nested</p></div></section>`)
 	cfg := compose.ExecutionConfig{Services: []*compose.LayoutService{f.service}}
 	host := childContent(t, f.whole, 0)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	e, p := sequenceExecution(t, cfg, sequenceInputs(t, host), func(r compose.ProduceRequest) (compose.Content, error) {
-		out, err := r.Services.(sequenceBuilder).Sequence(r.Inputs...)
+		s := r.Services.(sequenceBuilder)
+		out, err := build(s, r.Inputs...)
+		if err != nil {
+			t.Fatal(err)
+		}
 		cancel()
-		return out, err
+		if bad, err := build(s, r.Inputs...); bad.Valid() || !errors.Is(err, context.Canceled) {
+			t.Fatalf("grouping ignored cancellation: %v", err)
+		}
+		return out, nil
 	})
-	if out, err := e.ProduceInterior(ctx, host, p); out.Valid() || !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled producer returned a binding: %v", err)
-	}
+	out, err := e.ProduceInterior(ctx, host, p)
+	checkSequenceError(t, host, p, out, err, context.Canceled)
 	cause := errors.New("producer failed after grouping")
 	e, p = sequenceExecution(t, cfg, sequenceInputs(t, host), func(r compose.ProduceRequest) (compose.Content, error) {
-		out, err := r.Services.(sequenceBuilder).Sequence(r.Inputs...)
+		out, err := build(r.Services.(sequenceBuilder), r.Inputs...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -320,13 +379,13 @@ func TestSequenceProductionErrors(t *testing.T) {
 	// binding checks that each returned block actually owns a paragraph.
 	nested := childContent(t, f.whole, 1)
 	e, p = sequenceExecution(t, cfg, sequenceInputs(t, nested), func(r compose.ProduceRequest) (compose.Content, error) {
-		return r.Services.(sequenceBuilder).Sequence(r.Inputs...)
+		return build(r.Services.(sequenceBuilder), r.Inputs...)
 	})
-	out, err := e.ProduceInterior(t.Context(), nested, p)
+	out, err = e.ProduceInterior(t.Context(), nested, p)
+	checkSequenceError(t, nested, p, out, err, layout.ErrUnsupportedCapability)
 	var detail *content.PreparationError
 	info, _ := nested.Info()
-	if out.Valid() || !errors.Is(err, layout.ErrUnsupportedCapability) ||
-		!errors.As(err, &detail) || detail.Owner != info.Root || detail.Source.Path == "" {
+	if !errors.As(err, &detail) || detail.Owner != info.Root || detail.Source.Path == "" {
 		t.Fatalf("lost native binding error: %v", err)
 	}
 }
@@ -338,17 +397,21 @@ func TestSequenceInvocationIdentity(t *testing.T) {
 	cfg := compose.ExecutionConfig{Services: []*compose.LayoutService{f.service}}
 	var saved compose.Content
 	var savedServices sequenceBuilder
-	mode := "save"
+	var mode string
 	e, p := sequenceExecution(t, cfg, args, func(r compose.ProduceRequest) (compose.Content, error) {
 		s := r.Services.(sequenceBuilder)
 		if !slices.Equal(r.Inputs, args) || r.Parameters["title"] != "Warning" {
 			t.Fatal("an earlier request changed the registered producer")
 		}
 		switch mode {
-		case "save":
+		case "save", "save keep":
 			savedServices = s
 			var err error
-			saved, err = s.Sequence(r.Inputs...)
+			if mode == "save keep" {
+				saved, err = s.Keep(r.Inputs...)
+			} else {
+				saved, err = s.Sequence(r.Inputs...)
+			}
 			clear(r.Inputs)
 			clear(r.Parameters)
 			return saved, err
@@ -356,21 +419,27 @@ func TestSequenceInvocationIdentity(t *testing.T) {
 			return saved, nil
 		case "nest old":
 			return s.Sequence(saved)
+		case "keep old":
+			return s.Keep(saved)
 		case "raw":
 			return r.Inputs[0], nil
 		case "mutate":
 			r.Inputs[0], r.Inputs[1] = r.Inputs[1], r.Inputs[0]
+			return s.Keep(r.Inputs...)
 		}
 		return s.Sequence(r.Inputs...)
 	})
-	if got, err := e.ProduceInterior(t.Context(), host, p); err != nil || !got.Valid() {
-		t.Fatalf("initial sequence failed: %v", err)
-	}
 	// Reuse the same producer capability and original inputs throughout.
-	mode = "return old"
-	checkSequenceFailure(t, e, host, p, compose.ErrUnadmittedContent)
-	mode = "nest old"
-	checkSequenceFailure(t, e, host, p, compose.ErrUnadmittedContent)
+	for _, save := range []string{"save", "save keep"} {
+		mode = save
+		if got, err := e.ProduceInterior(t.Context(), host, p); err != nil || !got.Valid() {
+			t.Fatalf("%s failed: %v", save, err)
+		}
+		for _, reuse := range []string{"return old", "nest old", "keep old"} {
+			mode = reuse
+			checkSequenceFailure(t, e, host, p, compose.ErrUnadmittedContent)
+		}
+	}
 	mode = "raw"
 	checkSequenceFailure(t, e, host, p, compose.ErrInvalidExtensionOutput)
 	mode = "mutate"
@@ -385,6 +454,11 @@ func TestSequenceInvocationIdentity(t *testing.T) {
 }
 
 func TestSequenceRequiresHostForExecution(t *testing.T) {
+	testSequenceOperations(t, checkSequenceRequiresHost)
+}
+
+func checkSequenceRequiresHost(t *testing.T, build sequenceOperation) {
+	t.Helper()
 	f := newFixture(t, sequenceSection)
 	host := childContent(t, f.whole, 0)
 	args := sequenceInputs(t, host)
@@ -392,7 +466,7 @@ func TestSequenceRequiresHostForExecution(t *testing.T) {
 	var saved compose.Content
 	e, p := sequenceExecution(t, cfg, args, func(r compose.ProduceRequest) (compose.Content, error) {
 		var err error
-		saved, err = r.Services.(sequenceBuilder).Sequence(r.Inputs...)
+		saved, err = build(r.Services.(sequenceBuilder), r.Inputs...)
 		return saved, err
 	})
 	ctx := t.Context()
@@ -429,9 +503,7 @@ func TestSequenceRequiresHostForExecution(t *testing.T) {
 	// Ordinary producers still have a single prepared root. Neither entry
 	// point offers the builder or accepts a captured declaration as output.
 	ordinary, producer := sequenceExecution(t, cfg, args, func(r compose.ProduceRequest) (compose.Content, error) {
-		if _, ok := r.Services.(sequenceBuilder); ok {
-			t.Fatal("ordinary producer received the sequence service")
-		}
+		checkNoGrouping(t, r.Services)
 		return saved, nil
 	})
 	if got, err := ordinary.Produce(ctx, producer); got.Valid() || !errors.Is(err, compose.ErrUnadmittedContent) {

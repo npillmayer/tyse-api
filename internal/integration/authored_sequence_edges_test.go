@@ -87,7 +87,7 @@ func TestAuthoredSequenceMixedContent(t *testing.T) {
 		t.Fatalf("mixed text should stop extraction at the marked section: %v", err)
 	}
 	// The HTML itself remains valid, including its anonymous paragraph.
-	selectAuthoredPages(t, authoredPageConfig(t, run, 412, nil))
+	selectAuthoredPages(t, authoredPageConfig(t, run, authoredFrame{412, 150}, nil))
 }
 
 func TestAuthoredSequenceRepeatedHosts(t *testing.T) {
@@ -131,7 +131,7 @@ func TestAuthoredSequenceRepeatedHosts(t *testing.T) {
 	if err != nil || len(interiors) != 2 {
 		t.Fatalf("could not bind both original sections after failure: %v", err)
 	}
-	selectAuthoredPages(t, authoredPageConfig(t, run, 412, interiors))
+	selectAuthoredPages(t, authoredPageConfig(t, run, authoredFrame{412, 150}, interiors))
 	first.checkCounts(t, 3, 2)
 	second.checkCounts(t, 2, 1)
 }
@@ -215,8 +215,9 @@ func TestAuthoredSequenceFailureRecovery(t *testing.T) {
 		t.Fatalf("retry failed: %v", err)
 	}
 	p.checkCounts(t, before+1, 2)
-	ordinary := retainAuthoredPages(t, a.run, story.roles, nil)
-	ordinary.replay(t, 412, story.wide)
-	ordinary.replay(t, 272, story.narrow)
+	ordinary := retainAuthoredPages(t, a.run, story, nil)
+	for _, trial := range story.layouts {
+		ordinary.replay(t, trial)
+	}
 	p.checkCounts(t, before+1, 2)
 }

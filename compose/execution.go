@@ -144,12 +144,19 @@ func (e *Execution) Produce(ctx context.Context, p Producer) (Content, error) {
 //
 // During this call [ProduceRequest.Services] also implements this interface.
 //
-//	interface { Sequence(...Content) (Content, error) }
+//	interface {
+//	    Sequence(...Content) (Content, error)
+//	    Keep(...Content) (Content, error)
+//	}
 //
-// Each nonempty sequence groups distinct inputs or sequences from this call.
-// Return one sequence covering all inputs in order. Preparing text or calling
-// another producer is unsupported. [content.BindSequence] checks the source
-// and paragraph structure without fitting. Failure returns an invalid
+// Both methods group one or more distinct inputs or groups from this call.
+// Sequence preserves existing keeps. Keep requires all its paragraphs to
+// fit together, including every line of a single paragraph. Adjacent keeps
+// allow a break between them. Each operation charges one unit of work.
+//
+// Return one group covering all inputs in order. Preparing text or calling
+// another producer is unsupported. [content.BindSequenceWithKeeps] checks the
+// source and paragraph structure without fitting. Failure returns an invalid
 // interior and preserves the cause and host in the error chain.
 func (e *Execution) ProduceInterior(ctx context.Context, host Content, p Producer) (content.PreparedInterior, error) {
 	var out content.PreparedInterior

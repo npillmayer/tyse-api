@@ -9,15 +9,17 @@ import (
 
 // Content is an immutable handle to prepared material still available. The zero
 // value is invalid. Copies do not advance when another copy is filled.
-// A sequence declared during [Execution.ProduceInterior] can be inspected
-// and grouped within that call. Only its host supplies a root for layout.
+// A sequence declared during [Execution.ProduceInterior] can carry paragraph
+// keeps. It remains inspectable after the call. Only its host supplies a root
+// for layout.
 // Handle equality is not a semantic comparison of remaining material.
 type Content struct{ data *contentData }
 
 type contentData struct {
 	block    content.Block
 	sequence *sequenceIdentity
-	logical  []Content // custom block items or the flat leaves of a sequence
+	logical  []Content              // custom block items or the flat leaves of a sequence
+	keeps    []layout.ParagraphKeep // ranges over the leaves of a sequence
 	producer layout.Capability
 	prepared content.PreparedSnapshot
 	root     content.Box

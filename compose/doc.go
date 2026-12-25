@@ -10,11 +10,15 @@
 // [Content.Items] and call [Item.Content] to extract a block or paragraph from
 // the available material without advancing its parent.
 //
-// [Execution.ProduceInterior] offers a producer two scoped operations.
-// Sequence groups the host's own prepared children and preserves any keeps.
-// Keep requires all lines of its paragraphs to fit together. The resulting
-// binding preserves the original paragraph identities. Only the host supplies
-// a layout root for the sequence.
+// [Execution.ProduceInterior] offers a producer three scoped operations.
+// Prefix retrieves a heading declared for this host before the producer
+// runs. Supply its text and resolved style to content.PrepareWithPrefixes.
+// Sequence groups blocks and preserves any keeps. Keep requires all lines
+// of its paragraphs to fit together. Include a prepared heading first and
+// keep it with at least the first authored paragraph. The binding preserves
+// the original paragraph identities. Install the binding in
+// pagelayout.PaginationConfig.Interiors. The producer execution and layout
+// service can close before search. Keep the document session open for fitting.
 //
 // For supplied paragraphs use [NewTextService]. [LayoutService.PrepareText]
 // takes literal UTF-8 and a resolved style. [LayoutService.PrepareGroup] accepts

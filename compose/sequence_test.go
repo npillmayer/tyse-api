@@ -14,6 +14,7 @@ import (
 // Only an interior producer should receive these additional operations.
 type sequenceBuilder interface {
 	compose.PreparationServices
+	Prefix() (compose.Content, error)
 	Sequence(...compose.Content) (compose.Content, error)
 	Keep(...compose.Content) (compose.Content, error)
 }
@@ -28,6 +29,11 @@ func testSequenceOperations(t *testing.T, test func(*testing.T, sequenceOperatio
 
 func checkNoGrouping(t *testing.T, services any) {
 	t.Helper()
+	if _, ok := services.(interface {
+		Prefix() (compose.Content, error)
+	}); ok {
+		t.Fatalf("%T offers Prefix outside interior production", services)
+	}
 	if _, ok := services.(interface {
 		Sequence(...compose.Content) (compose.Content, error)
 	}); ok {
@@ -281,6 +287,7 @@ func TestSequenceFailedServicesPreventPublication(t *testing.T) {
 		{"overlap", compose.ErrInvalidExtensionOutput},
 		{"keep overlap", compose.ErrInvalidExtensionOutput},
 		{"empty keep", compose.ErrInvalidExtensionOutput},
+		{"missing prefix", layout.ErrUnsupportedCapability},
 		{"prepare text", layout.ErrUnsupportedCapability},
 		{"prepare group", layout.ErrUnsupportedCapability},
 		{"nested producer", layout.ErrUnsupportedCapability},
@@ -320,6 +327,8 @@ func TestSequenceFailedServicesPreventPublication(t *testing.T) {
 					}
 				case "empty keep":
 					bad, err = s.Keep()
+				case "missing prefix":
+					bad, err = s.Prefix()
 				case "prepare text":
 					bad, err = s.PrepareText(labelRequest("Heading"))
 				case "prepare group":
@@ -469,10 +478,15 @@ func checkSequenceRequiresHost(t *testing.T, build sequenceOperation) {
 		saved, err = build(r.Services.(sequenceBuilder), r.Inputs...)
 		return saved, err
 	})
-	ctx := t.Context()
-	if _, err := e.ProduceInterior(ctx, host, p); err != nil {
+	if _, err := e.ProduceInterior(t.Context(), host, p); err != nil {
 		t.Fatal(err)
 	}
+	checkSequenceCannotExecute(t, f, e, args, saved)
+}
+
+func checkSequenceCannotExecute(t *testing.T, f fixture, e *compose.Execution, args []compose.Content, saved compose.Content) {
+	t.Helper()
+	ctx := t.Context()
 	if c, err := compose.NewContainer("row", saved); c.Valid() || !errors.Is(err, compose.ErrInvalidContent) {
 		t.Fatalf("container accepted a sequence: %v", err)
 	}
@@ -502,6 +516,7 @@ func checkSequenceRequiresHost(t *testing.T, build sequenceOperation) {
 
 	// Ordinary producers still have a single prepared root. Neither entry
 	// point offers the builder or accepts a captured declaration as output.
+	cfg := compose.ExecutionConfig{Services: []*compose.LayoutService{f.service}}
 	ordinary, producer := sequenceExecution(t, cfg, args, func(r compose.ProduceRequest) (compose.Content, error) {
 		checkNoGrouping(t, r.Services)
 		return saved, nil

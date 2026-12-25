@@ -93,7 +93,8 @@ func TestAuthoredKeepPages(t *testing.T) {
 	short := story.layouts
 	shortFlat := collectAuthoredPages(t, flat.run, story, plain, nil)
 	for _, trial := range short {
-		sources.checkOversizedOpening(t, kept.run, opening, trial)
+		cfg := authoredPageConfig(t, kept.run, trial.size, opening)
+		sources.checkOversizedOpening(t, cfg, trial.size, trial.pages[0][0])
 	}
 	story.layouts = flatOpeningLayouts()
 	for _, trial := range story.layouts {
@@ -182,27 +183,27 @@ func (s authoredSources) checkLongOpeningTrial(t *testing.T, run authoredRun, in
 	}
 }
 
-func (s authoredSources) checkOversizedOpening(t *testing.T, run authoredRun, interiors []content.PreparedInterior, trial authoredLayout) {
+func (s authoredSources) checkOversizedOpening(t *testing.T, cfg pagelayout.PaginationConfig, size authoredFrame, before authoredBreak) {
 	t.Helper()
-	r, err := pagelayout.NewPagination(authoredPageConfig(t, run, trial.size, interiors))
+	r, err := pagelayout.NewPagination(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	initial := r.InitialState()
 	first, err := r.PageAttempt(t.Context(), initial, "sheet")
 	if err != nil || first.Outcome() != pagelayout.Constructed || first.Candidate() == nil {
-		t.Fatalf("%+v: expected A alone: %v", trial.size, err)
+		t.Fatalf("%+v: expected A alone: %v", size, err)
 	}
-	s.readPage(t, first.Candidate().Page(), trial.size, trial.pages[0][:1], make(map[layout.BoxSourceRef]layout.ParagraphPosition))
+	s.readPage(t, first.Candidate().Page(), size, []authoredBreak{before}, make(map[layout.BoxSourceRef]layout.ParagraphPosition))
 	next, err := r.PageAttempt(t.Context(), first.Candidate().Successor(), "sheet")
 	if err != nil || next.Outcome() != pagelayout.NoFit || next.Candidate() != nil {
-		t.Fatalf("%+v: expected no fit after A: %v", trial.size, err)
+		t.Fatalf("%+v: expected no fit after A: %v", size, err)
 	}
 	result, err := r.Paginate(t.Context(), initial)
 	report := result.LastSearch()
 	if err != nil || result.Complete() || len(result.Spans()) != 0 || result.State() != initial ||
 		report.Outcome() != pagelayout.SearchInfeasible || report.Selected() != nil || report.HeuristicTruncated() {
-		t.Fatalf("%+v: expected exhaustive failure without consuming A: %v, %v", trial.size, report, err)
+		t.Fatalf("%+v: expected exhaustive failure without consuming A: %v, %v", size, report, err)
 	}
 }
 

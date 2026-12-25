@@ -145,6 +145,12 @@ func newFixture(t testing.TB, html string) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return preparedFixture(t, p, session, b)
+}
+
+func preparedFixture(t testing.TB, p *content.PreparedSnapshot, session *content.PreparationSession, b *cellBackend) fixture {
+	t.Helper()
+	doc := p.Document()
 	t.Cleanup(func() {
 		if err := session.Close(); err != nil {
 			t.Error(err)

@@ -20,6 +20,7 @@ import "github.com/npillmayer/tyse-api/compose"
 | A formatter that needs the receiving width | [`ResolveContainer`](#reflow-a-warning-in-a-document) | The formatter builds one complete interior per trial. The paginator can defer it. |
 | New paragraphs for an empty host | [`ResolveStructure`](#let-a-warning-span-frames) | The paginator chooses among prefixes that respect your keeps. |
 | A marked section with its own paragraphs | [`Execution.ProduceInterior`](#return-the-authored-paragraphs) | The fitter excludes breaks inside keeps. The paginator chooses among the remaining alternatives. |
+| A title and an authored body | [`PrepareWithPrefixes` and `ProduceInterior`](#keep-a-prepared-heading-with-the-first-paragraph) | The heading moves with the first paragraph. Later paragraphs can split. |
 | A queue and rectangles you control | [`flow.BlockFlow`](../flow/README.md) | You try and accept a prefix independently of document pagination. |
 
 ## Host setup
@@ -370,6 +371,70 @@ rejects the combination before search. A short frame can instead defer
 the opening intact, including the section's top edge. If no template
 can take it, exhaustive search returns `SearchInfeasible`. See the
 [real-font results](../doc/B1.3-PLAN.md#real-warning) for two widths.
+
+### Keep a prepared heading with the first paragraph
+
+The [runnable admonition](admonition_example_test.go) adds “Warning”
+above three existing paragraphs. The first includes a bold filename.
+Run it from the `tyse-api` root with the sibling checkouts providing
+[Gentium Plus Regular](../../opentype/testdata/fonts/GentiumPlus-R.ttf)
+and [Bold](../../tytui/demo/testdata/tables/fonts/GentiumPlus-Bold.ttf).
+
+```sh
+go test ./compose -run '^ExampleExecution_ProduceInterior_heading$' -count=1 -v
+```
+
+1. **During loading**, observe `<section data-tyse="admonition" data-title="Warning">`
+   in `ResolveBox`. Return `layout.Box{}, false, nil` to keep the authored
+   children. Plan the ordinary document.
+2. **Before preparation**, [declare a paragraph prefix](../../pagelayout/content/README.md#prepare-a-paragraph-for-an-authored-section)
+   using the decoded title and a copy of the section's text style with
+   weight 700. Call `content.PrepareWithPrefixes` once. The document
+   session owns the heading and the body.
+3. **During production**, give the producer just the three original blocks
+   from `host.Items()`. Its scoped `Prefix` method retrieves the prepared
+   heading. The `title` parameter is a string. Only the document
+   preparation can supply the associated block.
+
+In the [producer](../internal/integration/admonition_sequence_test.go),
+add `Prefix() (compose.Content, error)` to the scoped interface alongside
+`Sequence` and `Keep`. Replace the grouping in the callback with these lines.
+
+```go
+h, err := s.Prefix()
+if err != nil { return compose.Content{}, err }
+opening, err := s.Keep(h, r.Inputs[0])
+if err != nil { return compose.Content{}, err }
+return s.Sequence(opening, r.Inputs[1], r.Inputs[2])
+```
+
+The result has four blocks. The heading and first paragraph move together.
+The second paragraph can split across frames. Every binding for this host
+must include its prepared heading exactly once at the start, kept with at
+least the first paragraph.
+
+Producer entry and these three calls cost four units of work. Each extra
+lookup costs one unit and returns the same handle within the call. A new
+call issues a fresh handle. Calling `Prefix` on a host without a declared
+prefix fails with `layout.ErrUnsupportedCapability` and aborts the binding.
+
+Close the producer execution and the layout service that borrowed the
+document session. Install the binding in [`PaginationConfig.Interiors`](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow).
+Keep the session open through both searches. The [shared example helpers](warning_example_test.go)
+extract the arguments, load the fonts, select the pages and count lines
+during glyph playback. After closing the session, keep the borrowed fonts
+alive for playback. The original title remains available through
+[`prepared.GeneratedText`](../../pagelayout/content/README.md#inspect-a-prepared-heading).
+
+| Last frame width | Lines on pages 1, 2 and 3 | Default loss |
+| ---: | --- | ---: |
+| 272 px | 1, 5, 7 | 3,456,391 |
+| 412 px | 1, 5, 4 | 3,456,391 |
+
+Page 1 contains only the paragraph before the warning. Page 2 starts
+with the heading and ends at byte 88 of the second body paragraph.
+The [reference comparison](../doc/B1.4-PLAN.md#three-frames-with-real-fonts)
+shows the exact lines that follow at each width.
 
 ## Measure whole or remaining content
 

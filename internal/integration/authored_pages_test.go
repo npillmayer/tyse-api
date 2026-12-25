@@ -259,8 +259,8 @@ func originalAuthoredSources(t *testing.T, run authoredRun, story authoredStory)
 	}
 	for i, g := range groups {
 		input, ok := run.prepared.Input(g.Group)
-		if !ok {
-			t.Fatalf("no prepared group for %s", story.roles[i])
+		if !ok || input.Generated.Valid() {
+			t.Fatalf("expected a prepared authored group for %s", story.roles[i])
 		}
 		out.groups[g.Group.SourceIdentity()] = authoredPageGroup{story.roles[i], input}
 	}
@@ -283,6 +283,8 @@ type authoredBox struct {
 
 type authoredPart struct {
 	authoredBreak
+	// Compare exact positions only within one preparation, never across loads.
+	start, end paragraph.LogicalPosition
 	path, text string
 	styles     []content.TextStyleSpan // full paragraph, in processed bytes
 	complete   bool
@@ -360,18 +362,34 @@ func (s authoredSelection) deliver(t *testing.T, want authoredLayout) []authored
 	if seq == nil {
 		t.Fatalf("no selection for frame %+v", want.size)
 	}
+	pages := make([]authoredPageSpec, len(want.pages))
+	for i, parts := range want.pages {
+		pages[i] = authoredPageSpec{"sheet", want.size, parts}
+	}
+	return s.deliverPages(t, seq, pages)
+}
+
+// Each selected page can have a different template and line measure.
+type authoredPageSpec struct {
+	template string
+	size     authoredFrame
+	parts    []authoredBreak
+}
+
+func (s authoredSources) deliverPages(t *testing.T, seq *pagelayout.Sequence, want []authoredPageSpec) []authoredPage {
+	t.Helper()
 	var pages []authoredPage
 	ends := make(map[layout.BoxSourceRef]layout.ParagraphPosition)
 	report, err := seq.Shipout(t.Context(), func(page *pagelayout.Page) error {
 		i := len(pages)
-		if i >= len(want.pages) || page.Number() != uint64(i+1) || page.Template() != "sheet" {
+		if i >= len(want) || page.Number() != uint64(i+1) || page.Template() != want[i].template {
 			t.Fatalf("unexpected page %d, template %q", page.Number(), page.Template())
 		}
-		pages = append(pages, s.readPage(t, page, want.size, want.pages[i], ends))
+		pages = append(pages, s.readPage(t, page, want[i].size, want[i].parts, ends))
 		return nil
 	})
-	if err != nil || !report.Complete() || len(pages) != len(want.pages) {
-		t.Fatalf("delivered %d of %d pages: %v, %v", len(pages), len(want.pages), report, err)
+	if err != nil || !report.Complete() || len(pages) != len(want) {
+		t.Fatalf("delivered %d of %d pages: %v, %v", len(pages), len(want), report, err)
 	}
 	for id, group := range s.groups {
 		if ends[id].Offset != uint64(len(group.input.Text)) {
@@ -434,7 +452,11 @@ func (s authoredSources) readPage(t *testing.T, page *pagelayout.Page, size auth
 	if !frameSeen {
 		t.Fatalf("page %d: missing main frame", page.Number())
 	}
-	checkAuthoredLayout(t, size.width, want, out.parts, host, rect)
+	height := checkAuthoredLayout(t, size.width, want, out.parts, host, rect)
+	fragments := frames[0].Fragments()
+	if len(fragments) != 1 || fragments[0].Extent().H != height {
+		t.Fatalf("page %d: expected one main fragment of height %g", page.Number(), height)
+	}
 
 	// These fixtures have no atomics, hence one glyph submission per
 	// paragraph, in the same order as the neutral walk.
@@ -457,7 +479,7 @@ func (s authoredSources) readPage(t *testing.T, page *pagelayout.Page, size auth
 // The fixtures have no margins. Only the warning contributes padding
 // and borders, with a 17 px inset on each active edge.
 func checkAuthoredLayout(t *testing.T, width int, want []authoredBreak, parts []authoredPart,
-	host content.FitContainer, rect layout.Rect) {
+	host content.FitContainer, rect layout.Rect) float32 {
 	t.Helper()
 	if len(parts) != len(want) || len(parts) == 0 {
 		t.Fatalf("got %d paragraphs, want %d", len(parts), len(want))
@@ -470,11 +492,11 @@ func checkAuthoredLayout(t *testing.T, width int, want []authoredBreak, parts []
 			t.Fatalf("%s: selected %+v, want %+v", p.path, p.authoredBreak, expected)
 		}
 		var x float32
-		if p.role == "P1" && p.from == 0 {
+		if (p.role == "H" || p.role == "P1") && p.from == 0 && !wrapper.first {
 			wrapper.first, wrapper.y = true, y
 			y += 17
 		}
-		if p.role == "P1" || p.role == "P2" || p.role == "P3" {
+		if p.role == "H" || p.role == "P1" || p.role == "P2" || p.role == "P3" {
 			x = 17
 		}
 		if p.x != x || p.y != y {
@@ -498,8 +520,9 @@ func checkAuthoredLayout(t *testing.T, width int, want []authoredBreak, parts []
 	case wrapper.height > 0:
 		checkWarningWrapper(t, warningFrame{width: width, wrapper: wrapper}, host, rect)
 	case host.Box.Valid():
-		t.Fatal("warning decoration outside P1–P3")
+		t.Fatal("warning decoration without warning content")
 	}
+	return y
 }
 
 func (s authoredSources) readParagraph(t *testing.T, p paint.Paragraph,
@@ -517,7 +540,7 @@ func (s authoredSources) readParagraph(t *testing.T, p paint.Paragraph,
 	source, ok := s.groups[id]
 	original := source.input
 	if !ok || p.Info.Owner.SourceIdentity() != original.Owner.SourceIdentity() ||
-		g.Input.Source != original.Source || g.Input.Text != original.Text || g.Input.Generated.Valid() {
+		g.Input.Source != original.Source || g.Input.Text != original.Text || g.Input.Generated != original.Generated {
 		t.Fatalf("selected paragraph at %s lost its original group or owner", g.Input.Source.Path)
 	}
 	compareAuthoredItems(t, source.role, "source style", original.Styles, g.Input.Styles)
@@ -532,7 +555,8 @@ func (s authoredSources) readParagraph(t *testing.T, p paint.Paragraph,
 	ends[id] = to
 	part := authoredPart{
 		authoredBreak: authoredBreak{role: source.role, lines: g.Info.Lines, from: from.Offset, to: to.Offset},
-		path:          original.Source.Path, text: g.Input.Text[from.Offset:to.Offset], styles: g.Input.Styles,
+		start:         g.Info.From, end: g.Info.To,
+		path: original.Source.Path, text: g.Input.Text[from.Offset:to.Offset], styles: g.Input.Styles,
 		complete: p.Info.Complete, x: p.PageX, y: p.PageY,
 	}
 	part.checkCoverage(t, original, g.Coverage)
@@ -548,7 +572,7 @@ func (p *authoredPart) checkCoverage(t *testing.T, original content.GroupInput, 
 		if c.Start < end || c.Start >= c.End || c.End > p.to ||
 			strings.Trim(original.Text[end:c.Start], " ") != "" ||
 			c.Coverage.Source.Start != c.Start || c.Coverage.Source.End != c.End ||
-			c.Coverage.Line < 0 || c.Coverage.Line >= p.lines || c.Generated.Valid() {
+			c.Coverage.Line < 0 || c.Coverage.Line >= p.lines || c.Generated != original.Generated {
 			t.Fatalf("%s: invalid coverage after byte %d: %+v", p.role, end, c)
 		}
 		// In these fixtures each retained cluster belongs to one source
@@ -665,6 +689,8 @@ func (p *authoredPart) expectedInk(offset uint64) (string, color.NRGBA) {
 		return gentiumRegular, color.NRGBA{0x31, 0x59, 0x58, 0xff}
 	case "L", "R":
 		return gentiumRegular, color.NRGBA{0x25, 0x36, 0x4b, 0xff}
+	case "H":
+		return gentiumBold, color.NRGBA{0x62, 0x35, 0x08, 0xff}
 	case "P1":
 		if offset >= 15 && offset < 27 {
 			return gentiumBold, color.NRGBA{0x50, 0x30, 0x60, 0xff}

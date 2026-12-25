@@ -40,7 +40,8 @@ func backupStructure(src content.SourceInfo, policy warningPolicy) (content.Stru
 // measures or fits a prepared group.
 type warningPreparer struct {
 	content.Preparer
-	preflights, groups int
+	preflights int
+	groups     []content.Box
 }
 
 func (p *warningPreparer) Preflight(inputs []content.GroupInput) error {
@@ -49,7 +50,7 @@ func (p *warningPreparer) Preflight(inputs []content.GroupInput) error {
 }
 
 func (p *warningPreparer) PrepareGroup(input content.GroupInput) (content.GroupPreparation, error) {
-	p.groups++
+	p.groups = append(p.groups, input.Group)
 	return p.Preparer.PrepareGroup(input)
 }
 
@@ -296,7 +297,7 @@ func structuredWarningPages(t *testing.T, policy warningPolicy) *pagelayout.Sequ
 	fitter.sealed = true
 	fits := fitter.calls
 	t.Cleanup(func() {
-		if visits != 4 || matches != 1 || counter.preflights != 1 || counter.groups != 6 ||
+		if visits != 4 || matches != 1 || counter.preflights != 1 || len(counter.groups) != 6 ||
 			before != calls.counts() || fits == 0 || fits != fitter.calls {
 			t.Errorf("%s: repeated loading, preparation or layout during replay", policy)
 		}

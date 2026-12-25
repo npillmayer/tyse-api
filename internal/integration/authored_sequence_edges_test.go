@@ -176,6 +176,9 @@ func TestAuthoredSequenceFailureRecovery(t *testing.T) {
 		}},
 		// Entry, Check and one successful Sequence use all three units.
 		{"ignored budget failure", t.Context(), 3, layout.ErrWorkLimit, func(r compose.ProduceRequest) (compose.Content, error) {
+			if err := r.Services.Check(); err != nil {
+				return compose.Content{}, err
+			}
 			good, err := flatWarning(r)
 			if err != nil {
 				t.Errorf("initial sequence should fit the work budget: %v", err)

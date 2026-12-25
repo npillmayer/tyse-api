@@ -145,16 +145,23 @@ func (e *Execution) Produce(ctx context.Context, p Producer) (Content, error) {
 // During this call [ProduceRequest.Services] also implements this interface.
 //
 //	interface {
+//	    Prefix() (Content, error)
 //	    Sequence(...Content) (Content, error)
 //	    Keep(...Content) (Content, error)
 //	}
 //
-// Both methods group one or more distinct inputs or groups from this call.
+// Prefix returns the host's [content.ParagraphPrefix] as a whole block.
+// Each lookup returns the same handle within this call. Without a prepared
+// prefix the lookup fails with [layout.ErrUnsupportedCapability].
+//
+// Sequence and Keep group distinct inputs, the prefix or groups from this call.
 // Sequence preserves existing keeps. Keep requires all its paragraphs to
 // fit together, including every line of a single paragraph. Adjacent keeps
-// allow a break between them. Each operation charges one unit of work.
+// allow a break between them. Each operation, including each lookup, charges
+// one unit of work.
 //
-// Return one group covering all inputs in order. Preparing text or calling
+// Return one group covering all inputs in order. A prepared prefix must
+// come first, kept with at least the first input. Preparing text or calling
 // another producer is unsupported. [content.BindSequenceWithKeeps] checks the
 // source and paragraph structure without fitting. Failure returns an invalid
 // interior and preserves the cause and host in the error chain.

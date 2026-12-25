@@ -41,8 +41,8 @@ type ItemInfo struct {
 // are omitted; surviving children retain their original ordinals. A continued
 // descendant keeps its enclosing immediate item in the list without flattening.
 // An untouched child of a continued parent has Continued false.
-// A sequence exposes its original blocks in the declared order. Keeps apply
-// to the sequence and introduce no extra items.
+// A sequence exposes its blocks in the declared order, starting at ordinal
+// zero with the prepared prefix when present. Keeps introduce no extra items.
 //
 // Invalid content returns an error; exhausted content returns no items and no
 // error. Empty-looking children remain until their obligations are consumed.
@@ -110,11 +110,11 @@ func (i Item) Info() (ItemInfo, bool) {
 // Paragraphs retain their original source group/owner and exact checkpoint, use
 // the offered width as their line measure, and expose no Items of their own.
 //
-// A sequence item returns the exact input handle used to declare it, preserving
-// its extraction from the original host. Construction performs no layout and
-// needs no live execution. A child of a service-bound parent retains that
-// qualification, even when untouched. Copies and remainders share this
-// extraction's scope. Another extraction from a block is a separate trial.
+// A sequence item returns the exact handle used to declare it. Authored blocks
+// preserve their extraction from the original host. Construction performs
+// no layout and needs no live execution. A child of a service-bound parent
+// retains that qualification, even when untouched. Copies and remainders
+// share this extraction's scope. Another extraction is a separate trial.
 // Invalid items return ErrInvalidContent. Failures return invalid Content.
 func (i Item) Content() (Content, error) {
 	if !i.Valid() {

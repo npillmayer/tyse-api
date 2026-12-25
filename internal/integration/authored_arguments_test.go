@@ -79,6 +79,12 @@ func prepareAuthoredContent(t *testing.T, doc *content.Document) authoredRun {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trackAuthoredSession(t, session, calls)
+	return authoredRun{doc: doc, prepared: prepared, session: session, calls: calls}
+}
+
+func trackAuthoredSession(t *testing.T, session *content.PreparationSession, calls *services) {
+	t.Helper()
 	t.Cleanup(func() {
 		if err := session.Close(); err != nil {
 			t.Errorf("close document preparation: %v", err)
@@ -87,7 +93,6 @@ func prepareAuthoredContent(t *testing.T, doc *content.Document) authoredRun {
 			t.Errorf("finished %d of %d shapers", calls.finishes, calls.factories)
 		}
 	})
-	return authoredRun{doc: doc, prepared: prepared, session: session, calls: calls}
 }
 
 func TestAuthoredControl(t *testing.T) {

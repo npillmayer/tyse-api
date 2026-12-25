@@ -6,16 +6,17 @@ as prepared `compose.Content` values. The extension combines them into
 **one new `Content` value for the element's interior**. The host retains
 its place in the document and its CSS decoration.
 
-**Implemented through [B1.3](#b13--keep-two-authored-paragraphs-together).**
-The Go producer can return the original authored paragraphs in order
-and keep some or all of them together. Integration tests play the role
-of the application. The two examples below show the eventual targets.
-The generated heading and the columns arrangement are still proposals.
+**Implemented through [B1.4](#b14--complete-the-admonition).**
+The [runnable Go example](../compose/admonition_example_test.go) adds a
+heading to an authored warning and keeps it with the first paragraph.
+The remainder can reflow in a narrower frame. The example and integration
+tests play the role of the application. The columns arrangement and
+registration in the TySE CLI remain proposals.
 
 | Extension | Result constructed once per occurrence | What happens when the frame changes |
 | --- | --- | --- |
 | [Admonition](#the-admonition) | A sequence with a generated heading kept together with the first authored paragraph | The fitter wraps the text, respects the keep and can continue later paragraphs in another frame. |
-| [Columns formatter](#the-columns-formatter) | A responsive container with two authored blocks and a gap | The formatter lays out both children at the offered width and returns one indivisible row for that trial. |
+| [Proposed columns formatter](#the-columns-formatter) | A responsive container with two authored blocks and a gap | The formatter lays out both children at the offered width and returns one indivisible row for that trial. |
 
 The design combines **declarative composition** for reading order and
 page breaks with **user-defined formatters** for spatial arrangements.
@@ -100,54 +101,53 @@ the presentation shared by all such warnings.
 <p>Before updating the catalogue, check the following.</p>
 <section data-tyse="admonition" class="warning" data-title="Warning">
     <p>Save a copy of <strong>catalogue.db</strong> before replacing it.</p>
-    <p>Verify that the backup can be opened.</p>
+    <p>Verify that the backup can be opened and contains all expected entries.
+       Check the first and last entries against the original catalogue before you install the update.</p>
     <p>Store the backup on a separate device.</p>
 </section>
 <p>Continue when the copy is complete.</p>
 ```
 
-The producer receives three authored paragraphs, `P1`, `P2` and `P3`.
-Today it can return `Sequence(Keep(P1, P2), P3)`. The section opens
-with all of P1 and P2. The title is an unused parameter. The
-[measured example](#b13--keep-two-authored-paragraphs-together) uses
-a longer P2 to make the change in page breaks visible.
+The extension knows the heading's text and style as soon as the application
+observes the marked section. It copies the section's resolved text style,
+sets weight 700 and declares the decoded `data-title` as a
+[`content.ParagraphPrefix`](../../pagelayout/content/README.md#prepare-a-paragraph-for-an-authored-section).
+The application prepares that heading, H, together with the document.
 
-**Proposed heading.** Only the heading `H` needs new text preparation.
-Give it the title from `data-title`, a heavier weight derived from the
-section's text style and a fresh generated origin.
+The [producer](../compose/README.md#keep-a-prepared-heading-with-the-first-paragraph)
+still receives three authored arguments, P1, P2 and P3. It retrieves
+H through its scoped services and returns one declaration.
 
 ```text
-H       = PrepareText("Warning", headingStyle, generatedOrigin)
+H       = Prefix()
 opening = Keep(H, P1)
 warning = Sequence(opening, P2, P3)
 ```
 
-The existing [`ContentProducer`](../compose/hooks.go) receives
-`Inputs []Content`, string parameters and scoped services. It returns
-`(Content, error)`. [`ProduceInterior`](../compose/execution.go) currently
-requires every supplied block exactly once in order and rejects text
-preparation and nested producer calls. The heading would need a way
-to join the prepared body.
+[`ProduceInterior`](../compose/execution.go) requires the exact H first,
+kept with at least P1, followed by every authored block once in order.
+The [authored-only example](#b13--keep-two-authored-paragraphs-together)
+keeps P1 and P2 together. Moving the keep to H and P1 frees P2 to split.
 
 ### What the fitter sees
 
-This is a hypothetical layout for the proposed heading. Suppose it
-needs 24 px and the first paragraph 48 px at the current width. Lengthen
-`P2` to force a continuation. The table measures space inside the host.
+With Gentium Plus at 20 px, the top edge, H and P1 together need
+104.890625 px. The [measured example](B1.4-PLAN.md#three-frames-with-real-fonts)
+uses one main frame per page. A and B are the surrounding paragraphs.
 
-| Frame | Fit decision | Material still to place |
-| --- | --- | --- |
-| 1, with 50 px left | Defer the entire 72 px opening. | The original warning |
-| 2 | Place the opening and the first few lines of `P2`. | The exact remainder of `P2`, then `P3` |
-| 3, narrower | Reflow the rest of `P2`, place `P3` and close the section. | The following document text |
+| Page | Frame in CSS px | Selected content | Lines |
+| --- | --- | --- | ---: |
+| 1 | 412 × 90 | A alone. The opening and its top edge move together. | 1 |
+| 2 | 412 × 170 | H, all of P1, then two lines of P2 | 5 |
+| 3 | 272 × 260 | Three more lines of P2, then P3, the closing edge and B | 7 |
+| Alternate 3 | 412 × 260 | Two more lines of P2, then P3, the closing edge and B | 4 |
 
-As with [`Selection.Rest()`](../compose/content.go), the engine remembers
-exactly where to resume inside `P2`. It also knows that the section has
-already opened and still needs its closing edge. The producer runs once.
-Check that the heading appears once, the filename retains its emphasis
-and source range, and the following paragraph appears once after the
-warning. If no frame can hold the opening, report the failure and
-preserve the keep.
+Page 2 consumes the space after “Check the first”. The exact checkpoint
+keeps the section open and resumes at byte 88 of the processed P2 text,
+beginning with “and last entries”. Both final widths work from that
+same checkpoint. If every eligible frame is too short to hold the
+opening, exhaustive search returns
+`SearchInfeasible` and leaves the span available for retry.
 
 ### What changes from the earlier example?
 
@@ -162,8 +162,8 @@ Copying `P1` into such a declaration would give it a generated identity
 and a single text style, losing the association between the filename,
 its emphasis and the source bytes. The [authored binding](../../pagelayout/content/README.md#bind-an-authored-interior)
 preserves P1 itself. Both paths use the same [structural keep rules](../../css-box-layout/doc/Fitting.md#paragraph-keeps).
-Each host currently has one kind of paragraph owner. A generated heading
-and an authored body in the same host would mix the two.
+The mixed case admits exactly one generated paragraph before the
+authored body. Arbitrary insertions and editing remain open.
 
 ## The columns formatter
 
@@ -296,12 +296,15 @@ everything themselves.
    provides attributes, text style and child IDs. The [loader](../../pagelayout/content/resolve_box.go)
    requires an empty host for its load-time bindings. The experiment
    observes the marker in `ResolveBox` and declines replacement.
-2. **Construct the interior once.** After normalization and preparation,
+2. **Declare any heading before preparation.** Plan the ordinary document
+   and collect the prefixes for all marked hosts. One document preparation
+   covers their text and the original paragraphs.
+3. **Construct the interior once.** After normalization and preparation,
    give the producer the participating blocks as [`Content`](../compose/content.go).
-   Validate its result and bind it to the host before fitting.
-3. **Try the interior at each candidate width.** The fitter considers
-   breaks in a sequence or requests a box from a formatter. The paginator
-   selects the result to freeze for delivery.
+   Validate its result and collect all bindings before fitting.
+4. **Try the interior at each candidate width.** The fitter considers
+   breaks in a sequence. A future arrangement would request a box from
+   its formatter. The paginator selects the result to freeze for delivery.
 
 [Source children and layout items](../../pagelayout/doc/CONTENT-LOADING.md#from-html-to-unsized-boxes)
 can differ. CSS can suppress a child, routing can assign a subtree to
@@ -319,13 +322,15 @@ stays there and cannot also be a main-flow argument.
 
 ### Where the engine needs to help
 
-**Preparation ownership.** The authored paragraphs belong to the document
-preparation. The [text service](../compose/text.go) owns separate
-preparations for generated text. The [interior checks](../compose/sequence.go)
-require all the blocks to come from the host's document preparation.
-For B1.4, first investigate whether the heading can join it. Otherwise
-the engine must track which service can lay out each constituent and keep
-all participating sessions alive through selection.
+**Preparation ownership.** [`PrepareWithPrefixes`](../../pagelayout/content/prepare.go)
+appends headings in host order after the original document groups.
+Each heading has a separate source and shares the body's preparation
+identity and session. The [interior checks](../compose/sequence.go)
+admit only the handles issued for this call. During production the
+extension can retrieve the prefix and group blocks. It cannot prepare
+more text or invoke a nested producer. The [standalone text service](../compose/text.go)
+owns separate preparations. A heading whose text depends on inspecting
+already prepared children remains an open case.
 
 **Structural fitting.** [TySE's renderer](../../tyse/internal/typeset/render.go)
 plans the document before preparing it. After preparation the application
@@ -335,6 +340,9 @@ and keeps in a private copy of the root and bound hosts. It shares the
 original paragraph subtrees, preserving source order and anchors.
 The fitter excludes breaks inside a keep. The paginator checks planned
 forced stops against that program and scores the legal alternatives.
+Preparing a heading without installing its binding leaves ordinary
+pagination unchanged. The application rejects a failed set of bindings
+before starting search.
 
 ## Ownership and acceptance
 
@@ -448,14 +456,24 @@ filename. Producer, acceptance and typography counters stayed fixed.
 
 ### B1.4 — Complete the admonition
 
-Introduce the generated heading and move the keep to `H` and `P1`.
-Resolve [preparation ownership](#where-the-engine-needs-to-help) here.
-Exercise the [three-frame example](#what-the-fitter-sees) through
-ordinary pagination and painting.
+**Exit check passed.** The [three-frame example](#what-the-fitter-sees)
+matches an authored heading at both final widths, including glyphs,
+colors, edge geometry and a default loss of 3,456,391. One preflight
+prepares five original paragraphs and H. One producer invocation yields
+a binding reusable across all the searches.
 
-**Exit check.** Prepare the heading once. Resume inside `P2` at a new
-width. Verify the original emphasis, section edges and surrounding text
-when painting after preparation closes.
+The application closes the producer execution and its borrowed layout
+service before search. It closes the document session after selection
+and keeps borrowed fonts live for delivery. Across [12 deliveries](B1.4-PLAN.md#8-prove-reflow-and-delivery-with-the-generated-heading)
+the heading, bold filename and B appear once each. The heading maps to
+the supplied title, and the filename still maps to `strong` in P1.
+Replay requires no further production, preparation or fitting.
+
+Run the [Go example](../compose/admonition_example_test.go) from `tyse-api`.
+
+```sh
+go test ./compose -run '^ExampleExecution_ProduceInterior_heading$' -count=1 -v
+```
 
 ### B1.5 — Try a user-defined arrangement in isolation
 

@@ -38,21 +38,7 @@ func ExampleExecution_ProduceInterior() {
 	if err != nil {
 		panic(err)
 	}
-	items, err := host.Items()
-	if err != nil {
-		panic(err)
-	}
-	args := make([]compose.Content, len(items))
-	for i, item := range items {
-		args[i], err = item.Content()
-		if err != nil {
-			panic(err)
-		}
-	}
-	producer, err := compose.NewProducer("admonition", args, nil)
-	if err != nil {
-		panic(err)
-	}
+	producer := warningProducer(host, nil)
 	callback := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
 		s, ok := r.Services.(interface {
 			Sequence(...compose.Content) (compose.Content, error)

@@ -88,7 +88,8 @@ func (c Container) Capability() layout.Capability {
 }
 
 // ProduceRequest gives a producer independent copies of its inputs and string
-// parameters. Use Services synchronously, only until Produce returns.
+// parameters. During [Execution.ProduceInterior], Inputs contains only the
+// authored children. Use Services synchronously, only until Produce returns.
 type ProduceRequest struct {
 	Context    context.Context
 	Inputs     []Content
@@ -115,7 +116,8 @@ type MeasureRequest struct {
 }
 
 // ContentProducer returns an admitted or newly prepared Content value.
-// [Execution.ProduceInterior] requires a sequence of the supplied blocks.
+// [Execution.ProduceInterior] requires a sequence of the supplied blocks
+// and the host's prepared prefix, if present.
 // Production runs independently of measurement and layout.
 type ContentProducer interface {
 	Produce(ProduceRequest) (Content, error)
@@ -151,8 +153,8 @@ type IntrinsicFormatter interface {
 // PrepareGroup preserves the source identity of a complete [content.GroupInput].
 // Each call checks cancellation and charges work. All methods expire when the
 // callback returns. Failure rolls back preparations made by the invocation.
-// [Execution.ProduceInterior] offers scoped Sequence and Keep methods and disables
-// paragraph preparation and nested production for that call.
+// [Execution.ProduceInterior] offers scoped Prefix, Sequence and Keep methods
+// and disables paragraph preparation and nested production for that call.
 type PreparationServices interface {
 	Check() error
 	PrepareText(TextRequest) (Content, error)

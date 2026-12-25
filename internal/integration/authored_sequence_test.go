@@ -81,12 +81,10 @@ type authoredSequenceBuilder interface {
 }
 
 func (p *authoredProducer) binding(t *testing.T, callback compose.ProducerFunc) compose.ProducerBinding {
+	title, _ := authoredAttribute(p.host.src, "data-title")
 	checked := func(r compose.ProduceRequest) (compose.Content, error) {
 		p.calls++
-		if err := r.Services.Check(); err != nil {
-			return compose.Content{}, err
-		}
-		if len(r.Parameters) != 1 || r.Parameters["title"] != "Warning" || !slices.Equal(r.Inputs, p.args) {
+		if len(r.Parameters) != 1 || r.Parameters["title"] != title || !slices.Equal(r.Inputs, p.args) {
 			t.Fatalf("%s: expected the title and exact issued arguments in order", p.host.src.Source.Path)
 		}
 		if _, ok := r.Services.(authoredSequenceBuilder); !ok {
@@ -102,6 +100,7 @@ func (p *authoredProducer) binding(t *testing.T, callback compose.ProducerFunc) 
 func (a authoredProduction) bind(t *testing.T, ctx context.Context, maxWork uint64, callback compose.ProducerFunc) ([]content.PreparedInterior, error) {
 	t.Helper()
 	before := a.run.calls.counts()
+	fitter := &boxFitter{GroupFitter: prep.FittingAdapter()}
 	defer func() {
 		if err := a.run.session.Check(a.run.prepared); err != nil {
 			t.Errorf("document preparation unavailable after production: %v", err)
@@ -109,8 +108,11 @@ func (a authoredProduction) bind(t *testing.T, ctx context.Context, maxWork uint
 		if after := a.run.calls.counts(); after != before {
 			t.Errorf("typography calls changed during production: %v to %v", before, after)
 		}
+		if fitter.calls != 0 {
+			t.Errorf("production made %d measurement or fitting calls", fitter.calls)
+		}
 	}()
-	service, err := compose.NewLayoutService(a.run.prepared, a.run.session, prep.FittingAdapter())
+	service, err := compose.NewLayoutService(a.run.prepared, a.run.session, fitter)
 	if err != nil {
 		t.Fatal(err)
 	}

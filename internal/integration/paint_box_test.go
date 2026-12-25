@@ -27,8 +27,8 @@ import (
 
 type boxFitter struct {
 	content.GroupFitter
-	sealed bool
-	calls  int
+	sealed          bool
+	calls, measures int // calls includes both fitting and measurement
 }
 
 func (f *boxFitter) FitGroup(ctx context.Context, h content.GroupHandle, r content.GroupFitRequest, yield func(layout.ParagraphAlternative) bool) (layout.FitEnumeration, error) {
@@ -43,6 +43,7 @@ func (f *boxFitter) MeasureGroup(ctx context.Context, h content.GroupHandle, r c
 		return layout.IntrinsicWidths{}, errors.New("measurement after closure")
 	}
 	f.calls++
+	f.measures++
 	return f.GroupFitter.(content.GroupMeasurer).MeasureGroup(ctx, h, r)
 }
 

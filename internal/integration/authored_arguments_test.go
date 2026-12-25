@@ -44,10 +44,12 @@ const authoredWarningSection = `<section data-tyse="admonition" class="warning" 
 const authoredWarningHTML = authoredPrefix + `<p>` + backupBefore + `</p>` + "\n" +
 	authoredWarningSection + "\n" + `<p>` + backupAfter + `</p></body>`
 
-const authoredColumnsHTML = authoredPrefix + `<div data-tyse="columns" data-gap="12">
+const authoredColumnsDiv = `<div data-tyse="columns" data-gap="12">
     <div><p>Save the original catalogue.</p></div>
     <div><p>Verify the copy before installing the update.</p></div>
-</div></body>`
+</div>`
+
+const authoredColumnsHTML = authoredPrefix + authoredColumnsDiv + `</body>`
 
 // Each load owns its preparation and font services. Pagination trials at
 // different widths share a plan. Inspection-only runs can leave it nil.
@@ -57,6 +59,7 @@ type authoredRun struct {
 	prepared *content.PreparedSnapshot
 	session  *content.PreparationSession
 	calls    *services
+	preparer *warningPreparer
 }
 
 func prepareAuthored(t *testing.T, doc *content.Document) authoredRun {
@@ -72,15 +75,16 @@ func prepareAuthored(t *testing.T, doc *content.Document) authoredRun {
 
 // Inspection alone needs no span plan. In particular, a routed note can
 // be prepared without introducing an owning link just for pagination.
-func prepareAuthoredContent(t *testing.T, doc *content.Document) authoredRun {
+func prepareAuthoredContent(t *testing.T, doc *content.Document, prefixes ...content.ParagraphPrefix) authoredRun {
 	t.Helper()
 	backend, calls := gentiumPreparation(t)
-	prepared, session, err := content.Prepare(doc, backend)
+	counter := &warningPreparer{Preparer: backend}
+	prepared, session, err := content.PrepareWithPrefixes(doc, counter, prefixes...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	trackAuthoredSession(t, session, calls)
-	return authoredRun{doc: doc, prepared: prepared, session: session, calls: calls}
+	return authoredRun{doc: doc, prepared: prepared, session: session, calls: calls, preparer: counter}
 }
 
 func trackAuthoredSession(t *testing.T, session *content.PreparationSession, calls *services) {

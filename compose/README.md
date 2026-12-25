@@ -17,7 +17,8 @@ import "github.com/npillmayer/tyse-api/compose"
 | --- | --- | --- |
 | Ordinary markup, links or styled runs | [HTML and CSS](../../pagelayout/content/README.md#load-and-route-html) | The document fitter offers legal prefixes to the paginator. |
 | Finished geometry, such as a chart | [`ResolveBox`](#place-a-box-in-a-document) | The paginator places the entire box. |
-| A formatter that needs the receiving width | [`ResolveContainer`](#reflow-a-warning-in-a-document) | The formatter builds one complete interior per trial. The paginator can defer it. |
+| Two prepared blocks and a width you control | [`NewContainerContent` and a formatter](#try-two-column-layouts) | You can place the whole panel or retry it at another width. |
+| An empty host with an indivisible layout of generated paragraphs | [`ResolveContainer`](#reflow-a-warning-in-a-document) | The formatter builds one complete interior per trial. The paginator can defer it. |
 | New paragraphs for an empty host | [`ResolveStructure`](#let-a-warning-span-frames) | The paginator chooses among prefixes that respect your keeps. |
 | A marked section with its own paragraphs | [`Execution.ProduceInterior`](#return-the-authored-paragraphs) | The fitter excludes breaks inside keeps. The paginator chooses among the remaining alternatives. |
 | A title and an authored body | [`PrepareWithPrefixes` and `ProduceInterior`](#keep-a-prepared-heading-with-the-first-paragraph) | The heading moves with the first paragraph. Later paragraphs can split. |
@@ -252,6 +253,126 @@ invocation even if the callback ignores its error. Inspect the cause with
 
 A failed producer releases sessions created during that call. Earlier values
 remain usable. Close `execution` and the borrowed services separately.
+
+### Try two column layouts
+
+Run the [columns example](../internal/integration/columns_example_test.go)
+from the `tyse-api` module root. The fixture uses Gentium Plus from the
+sibling `opentype` checkout. It prepares the two inner divs once.
+
+```sh
+go test ./internal/integration -run '^TestColumnsExample$' -count=1 -v
+```
+
+```html
+<div data-tyse="columns" data-gap="12">
+    <div><p>Save the original catalogue.</p></div>
+    <div><p>Verify the copy before installing the update.</p></div>
+</div>
+```
+
+The application chooses the [Go formatter](../internal/integration/columns_formatter_test.go).
+`TwoColumns` gives each child half the width left after the gap. It packs
+the results with `HBox` and `HSpace`. `AdaptiveColumns` delegates to that
+formatter at 320 px and above. Here is its layout callback.
+
+```go
+func (c AdaptiveColumns) Compose(r compose.ComposeRequest) (compose.Box, error) {
+    if !c.stacks(r.ContentWidth) {
+        return TwoColumns{Gap: c.Gap}.Compose(r)
+    }
+    children, err := layoutColumnChildren(r, r.ContentWidth, c.Gap)
+    if err != nil { return compose.Box{}, err }
+    gap, err := compose.VSpace(c.Gap)
+    if err != nil { return compose.Box{}, err }
+    return compose.VBox(children[0], gap, children[1])
+}
+```
+
+Both callbacks use `layoutColumnChildren` to call
+`r.Services.Layout(item, compose.LayoutRequest{Width: track})` once per
+child. The helper keeps overflowing children intact. The adaptive
+`Intrinsic` method uses the same breakpoint. For the stack it takes
+the larger minimum and the larger maximum independently. The gap adds
+only height.
+These types and helpers belong to the example. You can supply your own
+implementation of the [two interfaces](hooks.go).
+
+**Declare once.** The [application helper](../internal/integration/columns_binding_test.go)
+reads the gap and extracts the participating blocks as `left` and `right`.
+Here is the wiring for one occurrence, using the [host service](#host-setup).
+
+```go
+container, err := compose.NewContainer("columns", left, right)
+if err != nil { return err }
+panel, err := compose.NewContainerContent(container, compose.BlockOptions{})
+if err != nil { return err }
+binding := compose.FormatterBinding{Container: container, Callback: TwoColumns{Gap: 12}}
+cfg := compose.ExecutionConfig{
+    Services: []*compose.LayoutService{service},
+    Formatters: []compose.FormatterBinding{binding},
+}
+equal, err := compose.NewExecution(cfg)
+if err != nil { return err }
+defer equal.Close()
+
+cfg.Formatters[0].Callback = AdaptiveColumns{Gap: 12}
+adaptive, err := compose.NewExecution(cfg)
+if err != nil { return err }
+defer adaptive.Close()
+```
+
+`NewExecution` copies the bindings. Changing the configuration leaves the
+first execution intact. The panel retains the ordered children and the
+capability. For [two occurrences](../internal/integration/columns_occurrences_test.go),
+create a fresh container for each marker and collect both bindings in
+one configuration. Publish the panels only after all bindings succeed.
+
+**Try each width.** Use the executions serially. Direct trials take the
+container and leave the input unchanged. `Fill` takes the panel and
+checks the complete wrapped result against the available rectangle.
+
+```go
+for _, e := range []*compose.Execution{equal, adaptive} {
+    for _, width := range []float32{412, 272, 412} {
+        q := layout.ContainerRequest{Width: width}
+        bounds, err := e.Intrinsic(ctx, container, q)
+        if err != nil { return err }
+        box, err := e.Compose(ctx, container, q)
+        if err != nil { return err }
+        info, _ := box.Info()
+        fmt.Println(bounds, info.Width, info.Height)
+    }
+    miss, err := e.Fill(ctx, panel, compose.FillRequest{
+        Width: 412, Height: 58, Policy: compose.MostProgress,
+    })
+    if err != nil { return err }
+    if miss.Progress() || miss.Rest() != panel { return errors.New("expected deferral") }
+    retry, err := e.Fill(ctx, miss.Rest(), compose.FillRequest{
+        Width: 272, Height: 118, Policy: compose.MostProgress,
+    })
+    if err != nil { return err }
+    if !retry.Progress() || !retry.Rest().Empty() { return errors.New("expected a whole panel") }
+}
+```
+
+| Formatter | Offered width | Width per child | Right child origin | Height |
+| --- | ---: | ---: | ---: | ---: |
+| Both | 412 px | 200 px | (212, 0) | 58.59375 px |
+| Equal | 272 px | 130 px | (142, 0) | 117.1875 px |
+| Adaptive | 272 px | 272 px | (0, 41.296875) | 99.890625 px |
+
+Both runs return to the same wide row. It needs slightly more than 58 px,
+so both retries use the original panel. Across the two runs, one preflight
+and two group preparations serve 12 child measurements and 20 child fits.
+Each finite attempt lays out both children, including the deferred trial.
+
+Close the executions, then the service and finally the document session.
+[Retained boxes](../internal/integration/columns_replay_test.go) remain
+usable with the borrowed fonts alive. These trials use an idle session.
+The [document binding](#reflow-a-warning-in-a-document) currently accepts
+independently generated paragraphs. Installing these authored divs during
+pagination still requires [scoped access to the active session](../doc/EXTENSION-INTEGRATION.md#what-changes-in-document-flow).
 
 ## Return the authored paragraphs
 

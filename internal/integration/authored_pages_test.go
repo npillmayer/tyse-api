@@ -112,19 +112,20 @@ func authoredWarningStory() authoredStory {
 	}
 }
 
-func TestAuthoredPages(t *testing.T) {
-	for _, story := range []authoredStory{
-		authoredWarningStory(),
-		{
-			name: "columns.html", html: authoredColumnsHTML, element: "div",
-			roles: []string{"L", "R"},
-			text:  []string{authoredLeft, authoredRight},
-			layouts: []authoredLayout{
-				{authoredFrame{412, 150}, [][]authoredBreak{{completePart("L", 1, 0, 28), completePart("R", 1, 0, 45)}}},
-				{authoredFrame{272, 150}, [][]authoredBreak{{completePart("L", 1, 0, 28), completePart("R", 2, 0, 45)}}},
-			},
+func authoredColumnsStory() authoredStory {
+	return authoredStory{
+		name: "columns.html", html: authoredColumnsHTML, element: "div",
+		roles: []string{"L", "R"},
+		text:  []string{authoredLeft, authoredRight},
+		layouts: []authoredLayout{
+			{authoredFrame{412, 150}, [][]authoredBreak{{completePart("L", 1, 0, 28), completePart("R", 1, 0, 45)}}},
+			{authoredFrame{272, 150}, [][]authoredBreak{{completePart("L", 1, 0, 28), completePart("R", 2, 0, 45)}}},
 		},
-	} {
+	}
+}
+
+func TestAuthoredPages(t *testing.T) {
+	for _, story := range []authoredStory{authoredWarningStory(), authoredColumnsStory()} {
 		t.Run(story.name, func(t *testing.T) {
 			for _, ref := range authoredReferences(t, story) {
 				t.Run(fmt.Sprintf("%dpx", ref.size.width), func(t *testing.T) {
@@ -595,6 +596,16 @@ func (p *authoredPart) checkCoverage(t *testing.T, original content.GroupInput, 
 	// space may be absent from paint but must never reappear in the suffix.
 	p.tail = original.Text[end:p.to]
 	p.suffix = original.Text[p.to:]
+}
+
+// Coverage offsets refer to the full processed paragraph, even for a suffix.
+func (p authoredPart) lineText() []string {
+	lines := make([]string, p.lines)
+	for _, span := range p.coverage {
+		c := span.processed
+		lines[c.Line] += p.text[c.Source.Start-p.from : c.Source.End-p.from]
+	}
+	return lines
 }
 
 // All fixture text is left-to-right. Match each submitted glyph to its

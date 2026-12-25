@@ -110,17 +110,12 @@ func checkAdmonitionCut(t *testing.T, prefix, suffix authoredPart, width int) {
 	}
 	checkLines := func(part authoredPart, measure float64, want ...string) {
 		t.Helper()
-		got := make([]string, part.lines)
 		for i, line := range part.linesDrawn {
 			if line.TargetWidth != measure {
 				t.Fatalf("P2 at byte %d, line %d: target %g bp, want %g bp", part.from, i, line.TargetWidth, measure)
 			}
 		}
-		for _, span := range part.coverage {
-			c := span.processed
-			got[c.Line] += part.text[c.Source.Start-part.from : c.Source.End-part.from]
-		}
-		if !slices.Equal(got, want) {
+		if got := part.lineText(); !slices.Equal(got, want) {
 			t.Fatalf("P2 at byte %d: lines %q, want %q", part.from, got, want)
 		}
 	}

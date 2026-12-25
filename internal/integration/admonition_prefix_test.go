@@ -72,14 +72,9 @@ func prepareAdmonition(t *testing.T, story authoredStory) (authoredRun, authored
 		}
 		prefixes = append(prefixes, q)
 	}
-	backend, calls := gentiumPreparation(t)
-	m := &warningPreparer{Preparer: backend}
-	p, session, err := content.PrepareWithPrefixes(doc, m, prefixes...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	trackAuthoredSession(t, session, calls)
-	return authoredRun{doc: doc, plan: plan, prepared: p, session: session, calls: calls}, seen, m
+	run := prepareAuthoredContent(t, doc, prefixes...)
+	run.plan = plan
+	return run, seen, run.preparer
 }
 
 func TestAdmonitionPreparedPrefix(t *testing.T) {

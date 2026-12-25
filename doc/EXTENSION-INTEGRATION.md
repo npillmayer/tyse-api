@@ -6,17 +6,18 @@ as prepared `compose.Content` values. The extension combines them into
 **one new `Content` value for the element's interior**. The host retains
 its place in the document and its CSS decoration.
 
-**Implemented through [B1.4](#b14--complete-the-admonition).**
+**Implemented through [B1.5](#b15--try-a-user-defined-arrangement-in-isolation).**
 The [runnable Go example](../compose/admonition_example_test.go) adds a
 heading to an authored warning and keeps it with the first paragraph.
-The remainder can reflow in a narrower frame. The example and integration
-tests play the role of the application. The columns arrangement and
-registration in the TySE CLI remain proposals.
+The remainder can reflow in a narrower frame. The [columns example](../compose/README.md#try-two-column-layouts)
+arranges two prepared blocks at widths chosen by the caller. The examples
+play the role of the application. Placing the columns during page search
+and registering extensions in the TySE CLI remain open.
 
 | Extension | Result constructed once per occurrence | What happens when the frame changes |
 | --- | --- | --- |
 | [Admonition](#the-admonition) | A sequence with a generated heading kept together with the first authored paragraph | The fitter wraps the text, respects the keep and can continue later paragraphs in another frame. |
-| [Proposed columns formatter](#the-columns-formatter) | A responsive container with two authored blocks and a gap | The formatter lays out both children at the offered width and returns one indivisible row for that trial. |
+| [Columns formatter](#the-columns-formatter) | A panel with two authored blocks, paired with a separate formatter binding | The bound formatter chooses child widths and returns one indivisible row or stack per trial. |
 
 The design combines **declarative composition** for reading order and
 page breaks with **user-defined formatters** for spatial arrangements.
@@ -45,13 +46,15 @@ The fitter needs to know **where it may break**. An extension can decide
 
 The table uses shorthand. [`Execution.ProduceInterior`](../compose/README.md#return-the-authored-paragraphs)
 offers `Sequence` and `Keep` on the callback's services. Both return
-`Content` without choosing a width. `Arrange` is proposed.
+`Content` without choosing a width. `Arrange` stands for the application's
+[declaration and binding steps](#where-does-the-procedure-live). There
+is no public `compose.Arrange` or producer method of that name.
 
 | Operation | What the result describes | Who acts on it |
 | --- | --- | --- |
 | `Sequence(a, b, …)` | An ordered group of blocks with their paragraph boundaries, styles and break constraints intact. | The structural fitter considers ordinary legal breaks. |
 | `Keep(a, b, …)` | A sequence that must fit wholly in one frame. Lines may wrap. | The fitter excludes every break within and between the members. |
-| `Arrange(formatter, a, b, …)` | Ordered children and a reference to a user-defined formatter. | The formatter lays out the interior at the requested width. The paginator can place or defer the whole result. |
+| `Arrange(formatter, a, b, …)` | Ordered children and a capability identifying a user-defined formatter. | The caller supplies a width. The formatter lays out the interior. The caller can place or defer the whole panel. |
 
 `Sequence` and `Keep` are declarative. The fitter can inspect the
 constraints, offer alternative breaks and resume inside an unkept paragraph.
@@ -178,10 +181,12 @@ The author chooses the contents of each side independently. The closest
 Typst analogy is a two-cell `grid`. Typst's `columns` flows a single
 stream through successive columns.
 
-The extension implements `TwoColumns`. It chooses two equal widths,
-aligns the tops and uses the taller child to determine the row height.
-The children remain ordinary blocks. For the first experiment, use
-auto widths and zero margins, borders and padding. The gap is in CSS pixels.
+The [two Go formatters](../internal/integration/columns_formatter_test.go)
+use the same prepared divs with automatic widths and zero edges.
+`TwoColumns` aligns the tops and uses the taller child to determine
+the row height. `AdaptiveColumns` uses that same rule at 320 CSS px
+and above. Below 320 px it gives each child the full width and puts
+the gap between the blocks vertically.
 
 ```text
 columns = Arrange(TwoColumns{Gap: 12}, left, right)    // Content, once
@@ -191,16 +196,17 @@ w = (contentWidth - Gap) / 2
 row = HBox(Layout(left, w), HSpace(Gap), Layout(right, w))  // Box
 ```
 
-| Host content width | Left child | Gap | Right child |
-| ---: | ---: | ---: | ---: |
-| 412 px | 200 px | 12 px | 200 px |
-| 272 px | 130 px | 12 px | 130 px |
+| Formatter | Offered width | Width per child | Right child origin | Height |
+| --- | ---: | ---: | ---: | ---: |
+| Both | 412 px | 200 px | (212, 0) | 58.59375 px |
+| Equal | 272 px | 130 px | (142, 0) | 117.1875 px |
+| Adaptive | 272 px | 272 px | (0, 41.296875) | 99.890625 px |
 
-The engine may request intrinsic measurements separately. For the first
-proof, leave too little height for the indivisible row in the 412 px
-frame. In the next frame, lay out the original children again at 130 px
-each. Check that the text rewraps, only the selected row appears, and
-neither child also appears in ordinary vertical flow.
+At 412 × 58 px the row is too tall. [`Execution.Fill`](../internal/integration/columns_fit_test.go)
+returns the untouched panel. Trying that remainder at 272 × 118 px
+rewraps both original children and consumes the panel completely.
+Both policies reproduce a fresh trial at the new width. The application
+chooses those rectangles. B1.6 will ask the paginator to make the choice.
 
 ### Where does the procedure live?
 
@@ -213,17 +219,29 @@ an opaque identifier that survives copying.
 ```text
 Content for one occurrence             Bindings for this job
   children = [left, right]
-  formatter = K1 ────────────────────► K1 → TwoColumns{Gap: 12}
+  capability = K1 ───────────────────► K1 → TwoColumns{Gap: 12}
                                        K2 → TwoColumns{Gap: 20}
 ```
 
-In caller-managed layout, [`NewContainer` and `FormatterBinding`](../compose/hooks.go)
-already separate the declaration from its implementation.
-[`NewContainerContent`](../compose/block.go) wraps the declaration and
-its children as `Content`. The proposed `Arrange` would let a producer
-request both a declaration and a binding. Today `NewExecution` takes
-its bindings up front. How to collect new bindings during construction
-and make them available before layout is an open implementation decision.
+**Binding decision for Go callers.** Stage one pair per occurrence
+before layout. The [application helper](../internal/integration/columns_binding_test.go)
+creates a fresh [`Container`](../compose/hooks.go) for the ordered
+children. [`NewContainerContent`](../compose/block.go) makes the panel.
+The second half of the pair is a `FormatterBinding` containing that
+same container and the Go callback. The gap belongs to the callback.
+
+Collect the pairs locally, then call `NewExecution` once with all the
+bindings. If any marker, factory or binding fails, discard the set
+before publishing any panels. The execution copies the bindings and
+borrows the service. The application may drop its copies or use them
+to build a second execution. Closing one execution releases its own
+references. Each panel still describes its children and capability.
+It cannot run the callback on its own.
+
+This solves explicit construction in Go. A future producer that creates
+new arrangements would need a way to return its staged bindings on
+success. Today's `ProduceInterior` constructs paragraph sequences within
+an execution whose bindings are already fixed.
 
 The existing [formatter interfaces](../compose/hooks.go) separate two
 requests.
@@ -240,14 +258,26 @@ exercises this protocol with an HTML block and a generated caption.
 
 ### What changes in document flow?
 
-The missing step is to do this for **the host's own children during
-pagination**. Today's [responsive document binding](../../pagelayout/content/container.go)
-accepts whole, independently generated paragraphs. The document fitter
-holds its preparation session during callbacks. Re-entering that session
-through the public service encounters
-[`content.ErrSessionBusy`](../../pagelayout/doc/API.md#responsive-boxes-in-document-flow).
-The engine needs to authorize measurement and layout of these specific
-children during a trial while retaining control of the parent.
+In B1.5 the document session is idle when each trial starts. The
+[execution](../compose/hook_run.go) checks the borrowed service, reserves
+it for the call and supplies temporary child services to the formatter.
+Those services expire on return. No parent is fitting the marked div,
+and its ordinary HTML children remain in the document.
+
+B1.6 has two additional obligations.
+
+1. **Install the arrangement once.** Today's [responsive document binding](../../pagelayout/content/container.go)
+   accepts whole, independently generated paragraphs. A binding for
+   authored children must account for the original blocks and preserve
+   the host's CSS edges. The selected interior must be their only
+   appearance in the host.
+2. **Authorize child work during a parent fit.** The document fitter
+   already holds the session. A second public call through a service
+   borrowing it fails with [`content.ErrSessionBusy`](../../pagelayout/doc/API.md#responsive-boxes-in-document-flow).
+   The parent needs to grant access to just these children for this
+   trial, retain control of its own progress and revoke access on
+   return. Unrelated calls must still fail. The [busy-session test](../compose/hook_lifecycle_test.go)
+   guards that boundary.
 
 The row tests one idea behind a flex layout extension. Full CSS Flexbox
 also needs property validation, flex item generation and sizing rules.
@@ -303,8 +333,9 @@ everything themselves.
    give the producer the participating blocks as [`Content`](../compose/content.go).
    Validate its result and collect all bindings before fitting.
 4. **Try the interior at each candidate width.** The fitter considers
-   breaks in a sequence. A future arrangement would request a box from
-   its formatter. The paginator selects the result to freeze for delivery.
+   breaks in a sequence. For an arrangement the caller requests a
+   complete box from its formatter. B1.6 will put that request inside
+   page search.
 
 [Source children and layout items](../../pagelayout/doc/CONTENT-LOADING.md#from-html-to-unsized-boxes)
 can differ. CSS can suppress a child, routing can assign a subtree to
@@ -351,6 +382,9 @@ Preserve source order and the host's CSS edges. When accepting a logical
 result, reject omitted, duplicated or foreign children, including
 duplicates hidden inside nested groups. At layout time require one
 intact result issued for each child in the current formatter trial.
+The [coverage check](../../pagelayout/content/extension.go) enforces
+that obligation. Left and right positions and the direction of the gap
+belong to the formatter and need their own geometry checks.
 
 Rejected trials consume nothing. A finished box alone cannot
 [advance a parent or construct its remainder](../../pagelayout/doc/API.md#deriving-a-parent-selection-from-child-selections).
@@ -384,7 +418,8 @@ public API and CLI spelling once both examples work.
 | B1.1–B1.2 | A producer can return the authored body unchanged, with the same page breaks and painting as ordinary HTML. |
 | B1.3 | The producer keeps two authored paragraphs together and leaves later breaks available. |
 | B1.4 | The admonition adds a heading and survives a page break. This is a useful stopping point. |
-| B1.5–B1.6 | A Go extension controls the arrangement of the host's own children during page search. |
+| B1.5 | A Go formatter lays out the host's two children for caller-supplied rectangles. |
+| B1.6 | The document fitter invokes the formatter during page search. |
 | B1.7–B1.8 | The two operations compose, and TySE can enable each extension per job. |
 
 ### B1.1 — Identify the authored arguments
@@ -477,21 +512,27 @@ go test ./compose -run '^ExampleExecution_ProduceInterior_heading$' -count=1 -v
 
 ### B1.5 — Try a user-defined arrangement in isolation
 
-Use the two prepared blocks from B1.1 and the existing caller-managed
-formatter protocol. Try a second Go formatter that stacks the blocks at
-narrow widths. Decide how to collect bindings for `Arrange` before
-involving the document fitter. This experiment can start after B1.1.
+**Exit check passed.** The [two-width demonstration](../internal/integration/columns_example_test.go)
+measured and composed the same children at 412, 272 and 412 px. Changing
+only the callback in a second execution changed the narrow row to a
+stack. Both runs reproduced the first wide row. [Two sibling markers](B1.5-PLAN.md#5-prove-occurrence-and-job-isolation)
+kept their own children and gaps even when the binding order was reversed.
+[Replay after closure](B1.5-PLAN.md#6-check-indivisible-fit-failures-and-replay)
+preserved every placement and glyph without invoking a formatter again.
 
-**Exit check.** Measure and lay out at 412, 272 and 412 px. The repeated
-width gives the same geometry. Substituting the second formatter requires
-no engine change. Two occurrences with different gaps remain independent.
+Run the [guide example](../compose/README.md#try-two-column-layouts) from
+`tyse-api`. The [implementation record](B1.5-PLAN.md#7-review-and-document-the-boundary)
+lists the observed work and the limits of this result.
+
+```sh
+go test ./internal/integration -run '^TestColumnsExample$' -count=1 -v
+```
 
 ### B1.6 — Put the columns back into document flow
 
-Combine the host binding from B1.2 with the formatter from B1.5.
-Give it scoped access to the host's children while the fitter holds
-the document session. Keep the row indivisible and retain the session's
-protection against unrelated calls.
+Use B1.2's host association as a model for a binding that admits the
+original divs. Design [scoped access during the parent fit](#what-changes-in-document-flow)
+before connecting the B1.5 formatter. Keep the row indivisible.
 
 **Exit check.** Force [the narrower retry](#the-columns-formatter).
 Only the selected row paints. Reject missing children, results from

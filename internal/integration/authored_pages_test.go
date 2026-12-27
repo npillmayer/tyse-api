@@ -472,7 +472,9 @@ func (s authoredSources) readPage(t *testing.T, page *pagelayout.Page, size auth
 		t.Fatalf("page %d: got %d glyph submissions for %d paragraphs", page.Number(), len(draws), len(out.parts))
 	}
 	for i, draw := range draws {
-		out.parts[i].checkGlyphs(t, size.width, selected[i], draw)
+		part := &out.parts[i]
+		// The warning has symmetric horizontal insets in a frame at x=0.
+		part.checkGlyphs(t, float32(size.width)-2*part.x, selected[i], draw)
 	}
 	return out
 }
@@ -610,7 +612,7 @@ func (p authoredPart) lineText() []string {
 
 // All fixture text is left-to-right. Match each submitted glyph to its
 // retained shaping cluster, allowing ligatures and skipping unpainted glue.
-func (p *authoredPart) checkGlyphs(t *testing.T, width int, group prep.FragmentGroup, draw submission) {
+func (p *authoredPart) checkGlyphs(t *testing.T, lineWidth float32, group prep.FragmentGroup, draw submission) {
 	t.Helper()
 	r := draw.result
 	if draw.x != .75*float64(p.x) || draw.y != .75*float64(p.y) || r.LineCount() != p.lines ||
@@ -619,7 +621,7 @@ func (p *authoredPart) checkGlyphs(t *testing.T, width int, group prep.FragmentG
 	}
 	p.glyphs = readAuthoredGlyphs(t, draw)
 	frozen := group.Paragraph.Frozen()
-	measure := .75 * (float64(width) - 2*float64(p.x)) // symmetric horizontal insets
+	measure := .75 * float64(lineWidth)
 	const lineHeightBP = .75 * authoredLineHeight
 	next, filenameBytes := 0, 0
 	for _, selected := range group.Paragraph.Lines() {

@@ -164,6 +164,8 @@ type PreparationServices interface {
 
 // MeasurementServices operates on exact admitted inputs and extracted scopes.
 // Nested container measurements share the invocation's work/cycle checks.
+// For [Container.BindInterior] only the supplied items are admitted and
+// nested container calls are unsupported.
 type MeasurementServices interface {
 	Check() error
 	Intrinsic(Content, IntrinsicRequest) (layout.IntrinsicWidths, error)
@@ -172,6 +174,8 @@ type MeasurementServices interface {
 
 // LayoutServices lays out admitted inputs and composes nested containers
 // without advancing any input. The services expire when Compose returns.
+// For [Container.BindInterior] layout is limited to complete, supplied
+// items and nested composition is unsupported.
 type LayoutServices interface {
 	MeasurementServices
 	Layout(Content, LayoutRequest) (Box, error)

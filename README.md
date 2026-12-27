@@ -9,6 +9,7 @@ The [TySE typesetter](../tyse/README.md) owns the command line and the job.
 | Prepare a label, measure a paragraph, compose a panel or format a table | [`compose`](compose/README.md) | [Layout examples](compose/example_test.go) and [callbacks](compose/hook_example_test.go) |
 | Insert a finished chart between HTML paragraphs | [`content.LoadOptions.ResolveBox`](../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs) | [Bookshop example](internal/integration/paint_custom_document_test.go) and [rendered page](compose/testdata/proof/custom-document.svg) |
 | Reflow a warning that stays together | [`Container.DocumentBlock`](compose/README.md#reflow-a-warning-in-a-document) | [Runnable example](compose/document_example_test.go) and [side-by-side proof](compose/testdata/proof/responsive-document.svg) |
+| Arrange a marked HTML block's children at each candidate frame width | [`Container.BindInterior`](compose/README.md#arrange-authored-blocks-during-page-search) | [Two hosts, two gaps and a narrower second page](internal/integration/columns_document_example_test.go) |
 | Keep the first two paragraphs of an existing HTML warning together | [`Execution.ProduceInterior`](compose/README.md#return-the-authored-paragraphs) | [Runnable example](compose/sequence_example_test.go) and [measured page breaks](doc/B1.3-PLAN.md#real-warning) |
 | Add a heading to an existing HTML warning and keep it with the first paragraph | [`PrepareWithPrefixes` and `ProduceInterior`](compose/README.md#keep-a-prepared-heading-with-the-first-paragraph) | [Runnable example](compose/admonition_example_test.go) and [three frames at two final widths](doc/B1.4-PLAN.md#three-frames-with-real-fonts) |
 | Supply a warning for an empty block and keep its heading with the first paragraph | [`KeepTogether` and `Paragraphs`](compose/README.md#let-a-warning-span-frames) | [Runnable example](compose/structure_example_test.go) and [three-frame proof](compose/testdata/proof/structured-document.svg) |
@@ -17,7 +18,9 @@ The [TySE typesetter](../tyse/README.md) owns the command line and the job.
 
 **When the paginator chooses the frame**, ordinary HTML paragraphs already
 participate in page breaking. A producer can group a section's prepared
-paragraphs and restrict the breaks between and within them. An extension
+paragraphs and restrict the breaks between and within them. A formatter
+can also lay out a host's original blocks as one indivisible interior.
+The host keeps its CSS edges and position in the main flow. An extension
 can also bind an empty static block to a fixed box, a responsive formatter
 or a sequence of paragraphs. Only the paragraphs can split across frames.
 The [document guide](doc/CUSTOM-BOXES.md)

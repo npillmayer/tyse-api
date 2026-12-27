@@ -13,6 +13,7 @@ import (
 type hookRun struct {
 	ctx      context.Context
 	state    *executionState
+	children content.ChildMeasurements // borrowed only for one authored host request
 	active   map[layout.Capability]bool
 	receipts map[*contentData][]Box
 	issued   []Box
@@ -122,20 +123,44 @@ func (r *hookRun) enter(key layout.Capability, inputs []Content) (*invocation, e
 	if err := layout.ChargeWork(r.ctx); err != nil {
 		return nil, r.fail(err)
 	}
+	if err := r.admitInputs(key, inputs); err != nil {
+		return nil, r.fail(err)
+	}
+	r.active[key] = true
+	return &invocation{run: r, key: key, inputs: slices.Clone(inputs)}, nil
+}
+
+// An authored request has one source of child access. Check the original
+// extraction and match its ordered native scopes before entering user code.
+// No public service can substitute for the parent's borrowed view.
+func (r *hookRun) admitInputs(key layout.Capability, inputs []Content) error {
+	if r.children != nil {
+		if len(r.active) != 0 {
+			return layout.ErrUnsupportedCapability
+		}
+		if len(inputs) == 0 || inputs[0].data.scope == nil {
+			return ErrUnadmittedContent
+		}
+		host := Content{inputs[0].data.scope.parent}
+		args, err := arrangementInputs(host, inputs)
+		if err != nil {
+			return err
+		}
+		return r.children.Check(key, args...)
+	}
 	for _, c := range inputs {
 		if c.Valid() && !c.Empty() && c.data.block.Valid() {
 			k := c.data.block.Custom().Capability()
 			if k.Valid() && !r.state.formatters[k].Container.Valid() {
-				return nil, r.fail(layout.ErrInvalidCapability)
+				return layout.ErrInvalidCapability
 			}
 			continue
 		}
 		if _, err := r.service(c); err != nil {
-			return nil, r.fail(err)
+			return err
 		}
 	}
-	r.active[key] = true
-	return &invocation{run: r, key: key, inputs: slices.Clone(inputs)}, nil
+	return nil
 }
 
 // Both producer paths keep admission and result validation inside the same
@@ -171,7 +196,7 @@ func (r *hookRun) produce(key layout.Capability) (Content, error) {
 		if err != nil {
 			return err
 		}
-		if !i.admits(c) || c.Empty() {
+		if _, ok := i.inputOrdinal(c); !ok || c.Empty() {
 			info, _ := c.Info()
 			return failure("producer output", info.Root, ErrUnadmittedContent)
 		}
@@ -266,14 +291,18 @@ type invocation struct {
 }
 
 func (i *invocation) expire() { delete(i.run.active, i.key); i.run = nil; i.inputs = nil }
-func (i *invocation) admits(c Content) bool {
-	if !c.Valid() {
-		return false
+
+// Ordinary invocations can use extracted descendants. An authored host
+// lends whole blocks only. Match the exact handle in the original slice,
+// independently of changes the callback makes to its copy.
+func (i *invocation) inputOrdinal(c Content) (int, bool) {
+	if i.run.children != nil {
+		return i.authoredOrdinal(c)
 	}
 	for d := c.data; d != nil; {
-		for _, input := range i.inputs {
+		for ordinal, input := range i.inputs {
 			if d == input.data {
-				return true
+				return ordinal, true
 			}
 		}
 		if d.scope == nil {
@@ -281,8 +310,9 @@ func (i *invocation) admits(c Content) bool {
 		}
 		d = d.scope.parent
 	}
-	return false
+	return 0, false
 }
+
 func (i *invocation) begin() (func(), error) {
 	if i == nil || i.run == nil {
 		return nil, ErrExpiredInvocation
@@ -362,9 +392,17 @@ func (s *measurementScope) Intrinsic(c Content, q IntrinsicRequest) (layout.Intr
 		return layout.IntrinsicWidths{}, err
 	}
 	defer done()
-	if !i.admits(c) {
+	ordinal, ok := i.inputOrdinal(c)
+	if !ok {
 		info, _ := c.Info()
 		return layout.IntrinsicWidths{}, i.run.fail(failure("scoped intrinsic", info.Root, ErrUnadmittedContent))
+	}
+	if children := i.run.children; children != nil {
+		if !finiteNonnegative(q.Width) {
+			return layout.IntrinsicWidths{}, i.run.fail(ErrInvalidRequest)
+		}
+		w, err := children.Measure(i.run.ctx, ordinal, q.Width)
+		return w, i.run.fail(err)
 	}
 	if c.data.block.Valid() {
 		w, err := content.MeasureBlock(i.run.ctx, c.data.block, q.Width, hookContainers{i.run})
@@ -406,22 +444,41 @@ func (s *layoutScope) Layout(c Content, q LayoutRequest) (Box, error) {
 		return Box{}, err
 	}
 	defer done()
-	if !i.admits(c) {
+	ordinal, ok := i.inputOrdinal(c)
+	if !ok {
 		info, _ := c.Info()
 		return Box{}, i.run.fail(failure("scoped layout", info.Root, ErrUnadmittedContent))
 	}
-	selected, err := i.run.selectContent(c, FillRequest{Width: q.Width, Policy: MostProgress, MaxSteps: q.MaxSteps}, true)
+	box, err := i.layoutItem(c, ordinal, q)
 	if err != nil {
 		return Box{}, i.run.fail(err)
 	}
-	if !selected.Progress() || !selected.Rest().Empty() {
-		return Box{}, i.run.fail(ErrInvalidExtensionOutput)
-	}
-	box := selected.Box()
 	i.run.receipts[c.data] = append(i.run.receipts[c.data], box)
 	i.run.issued = append(i.run.issued, box)
 	return box, nil
 }
+
+func (i *invocation) layoutItem(c Content, ordinal int, q LayoutRequest) (Box, error) {
+	if i.run.children != nil {
+		children, ok := i.run.children.(content.ChildLayouts)
+		if !ok {
+			return Box{}, layout.ErrUnsupportedCapability
+		}
+		if !finiteNonnegative(q.Width) {
+			return Box{}, ErrInvalidRequest
+		}
+		return children.Layout(i.run.ctx, ordinal, q.Width, q.MaxSteps)
+	}
+	selected, err := i.run.selectContent(c, FillRequest{Width: q.Width, Policy: MostProgress, MaxSteps: q.MaxSteps}, true)
+	if err != nil {
+		return Box{}, err
+	}
+	if !selected.Progress() || !selected.Rest().Empty() {
+		return Box{}, ErrInvalidExtensionOutput
+	}
+	return selected.Box(), nil
+}
+
 func (s *layoutScope) Compose(c Container, q layout.ContainerRequest) (Box, error) {
 	i := s.i
 	done, err := i.begin()

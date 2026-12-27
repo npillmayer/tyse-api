@@ -51,8 +51,9 @@ func NewContainerContent(container Container, options BlockOptions) (Content, er
 }
 
 // FormattedBlock declares the container's interior for a CSS wrapper.
-// For document hosts use [Container.DocumentBlock]. FormattedBlock copies the ordered
-// child identities without invoking or retaining the formatter or its services.
+// For generated paragraphs use [Container.DocumentBlock]. For the original
+// children of an authored host use [Container.BindInterior]. FormattedBlock
+// copies child identities without invoking or retaining the formatter or its services.
 func (c Container) FormattedBlock() (layout.CustomBlock, error) {
 	if !c.Valid() {
 		return layout.CustomBlock{}, layout.ErrInvalidCapability
@@ -77,16 +78,9 @@ func (c Container) DocumentBlock() (content.ContainerDeclaration, error) {
 	if !c.Valid() {
 		return content.ContainerDeclaration{}, layout.ErrInvalidCapability
 	}
-	inputs := make([]content.PreparedInput, len(c.data.items))
-	for i, item := range c.data.items {
-		if item.data.block.Valid() {
-			return content.ContainerDeclaration{}, layout.ErrUnsupportedCapability
-		}
-		input, err := item.preparedInput()
-		if err != nil {
-			return content.ContainerDeclaration{}, err
-		}
-		inputs[i] = input
+	inputs, err := preparedInputs(c.data.items)
+	if err != nil {
+		return content.ContainerDeclaration{}, err
 	}
 	return content.NewContainerDeclaration(c.Capability(), inputs...)
 }

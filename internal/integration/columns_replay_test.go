@@ -13,10 +13,12 @@ import (
 
 // Detached source identities connect finished boxes to the input. Reading
 // them once lets playback check the originals without consulting Content.
-type columnOrigins [2]struct {
+type columnOrigin struct {
 	root, group, owner layout.BoxSourceRef
 	text               string
 }
+
+type columnOrigins [2]columnOrigin
 
 func (f columnsFixture) columnOrigins() columnOrigins {
 	var out columnOrigins
@@ -86,7 +88,7 @@ func (originals columnOrigins) proof(t *testing.T, box compose.Box, panel layout
 			}
 			return nil
 		}
-		placed.text = originals.paragraph(t, i/2, fragment)
+		placed.text = originals[i/2].paragraph(t, fragment)
 		return nil
 	})
 	want := 1 + len(children)
@@ -99,17 +101,16 @@ func (originals columnOrigins) proof(t *testing.T, box compose.Box, panel layout
 	return out
 }
 
-func (originals columnOrigins) paragraph(t *testing.T, i int, fragment *content.FitFragment) *render.ParagraphProof {
+func (want columnOrigin) paragraph(t *testing.T, fragment *content.FitFragment) *render.ParagraphProof {
 	t.Helper()
-	want := originals[i]
 	parts := fragment.Paragraphs()
 	if len(parts) != 1 || fragment.Root().SourceIdentity() != want.root {
-		t.Fatalf("child %d: expected the original div with one paragraph", i)
+		t.Fatalf("expected the original block with one paragraph for %q", want.text)
 	}
 	p := parts[0]
 	if p.Group.SourceIdentity() != want.group || p.Owner.SourceIdentity() != want.owner ||
 		p.X != 0 || p.Y != 0 || !p.Complete || p.From != (layout.ParagraphPosition{}) || p.To.Offset != uint64(len(want.text)) {
-		t.Fatalf("child %d: expected the complete original group at its local origin", i)
+		t.Fatalf("expected the complete original group at its local origin for %q", want.text)
 	}
 	frozen, err := prep.InspectFragment(fragment)
 	if err != nil {
@@ -118,11 +119,11 @@ func (originals columnOrigins) paragraph(t *testing.T, i int, fragment *content.
 	g, ok := frozen.Group(p.ID)
 	if !ok || g.Input.Group != p.Group || g.Input.Text != want.text ||
 		g.Info.From.Offset != p.From.Offset || g.Info.To.Offset != p.To.Offset {
-		t.Fatalf("child %d lost its original text or range", i)
+		t.Fatalf("lost original text or range for %q", want.text)
 	}
 	proofs := realFragmentProofs(t, frozen)
 	if len(proofs) != 1 || len(proofs[0].Glyphs) == 0 || len(proofs[0].Lines) != len(g.Paragraph.Lines()) {
-		t.Fatalf("child %d: expected one positioned paragraph", i)
+		t.Fatalf("expected one positioned paragraph for %q", want.text)
 	}
 	return proofs[0]
 }

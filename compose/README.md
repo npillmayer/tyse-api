@@ -18,6 +18,7 @@ import "github.com/npillmayer/tyse-api/compose"
 | Ordinary markup, links or styled runs | [HTML and CSS](../../pagelayout/content/README.md#load-and-route-html) | The document fitter offers legal prefixes to the paginator. |
 | Finished geometry, such as a chart | [`ResolveBox`](#place-a-box-in-a-document) | The paginator places the entire box. |
 | Two prepared blocks and a width you control | [`NewContainerContent` and a formatter](#try-two-column-layouts) | You can place the whole panel or retry it at another width. |
+| A marked HTML block whose children need a spatial arrangement | [`Container.BindInterior`](#arrange-authored-blocks-during-page-search) | The document fitter asks the formatter for one complete interior at each trial width. The paginator can defer the whole host. |
 | An empty host with an indivisible layout of generated paragraphs | [`ResolveContainer`](#reflow-a-warning-in-a-document) | The formatter builds one complete interior per trial. The paginator can defer it. |
 | New paragraphs for an empty host | [`ResolveStructure`](#let-a-warning-span-frames) | The paginator chooses among prefixes that respect your keeps. |
 | A marked section with its own paragraphs | [`Execution.ProduceInterior`](#return-the-authored-paragraphs) | The fitter excludes breaks inside keeps. The paginator chooses among the remaining alternatives. |
@@ -242,8 +243,11 @@ Production precedes formatting; formatter callbacks receive already prepared
 Content. See the [executable example](hook_example_test.go).
 
 Use `r.Services` during the callback. These services expire when the
-callback returns. Use the supplied inputs or children extracted from them.
-Reentering a reserved service fails. Serialize shared services and execution.
+callback returns. Standalone formatters may use the supplied inputs
+or children extracted from them. For [authored arrangements](#arrange-authored-blocks-during-page-search),
+use only the exact items supplied to the callback. Nested dispatch is
+unavailable there. Reentering a reserved service fails. Serialize shared
+services and execution.
 
 Call `r.Services.Check()` in long loops. Nested calls share cancellation and
 `MaxWork`. Zero means unlimited. Use `LayoutRequest.MaxSteps` to limit an
@@ -370,9 +374,111 @@ Each finite attempt lays out both children, including the deferred trial.
 Close the executions, then the service and finally the document session.
 [Retained boxes](../internal/integration/columns_replay_test.go) remain
 usable with the borrowed fonts alive. These trials use an idle session.
-The [document binding](#reflow-a-warning-in-a-document) currently accepts
-independently generated paragraphs. Installing these authored divs during
-pagination still requires [scoped access to the active session](../doc/EXTENSION-INTEGRATION.md#what-changes-in-document-flow).
+
+### Arrange authored blocks during page search
+
+Run the [document example](../internal/integration/columns_document_example_test.go)
+from `tyse-api`. It uses the same HTML twice, with a 12 px gap on
+the first host and a 20 px gap on the second.
+
+```sh
+go test ./internal/integration -run '^TestColumnsDocumentExample$' -count=1 -v
+```
+
+Choose the operation by what the HTML already contains.
+
+| Input and desired result | When to bind | What stays live during search |
+| --- | --- | --- |
+| An authored sequence with possible breaks, keeps or a prepared heading | [`Execution.ProduceInterior`](#return-the-authored-paragraphs) after preparation | The document session. The producer has finished. |
+| An empty element that displays independently generated paragraphs as one unit | [`Container.DocumentBlock`](#reflow-a-warning-in-a-document) in `ResolveContainer` during loading | The document session, formatter execution and separate text service. |
+| An authored block whose children move together in a row or stack | [`Container.BindInterior`](interior.go) after preparation | The document session and formatter execution. The parent fitter provides child access. |
+
+**Keep the original host.** Record marked elements in `ResolveBox` and
+return a zero box, `false` and `nil` to leave the HTML intact. Plan and
+prepare the document once. The [example's host lookup](../internal/integration/authored_arguments_test.go)
+matches each observed source to an item of the residual root and uses
+`Item.Content()` to obtain the whole host. Extract **all** participating
+block items from that same handle, once and in source order. The
+[marker checks](../internal/integration/columns_binding_test.go) require
+two divs and parse the gap. These are application choices.
+
+For each `host`, use `host.Items()` and `Item.Content()` to stage a
+checked interior and a formatter binding. Here `interiors` is a slice of
+`content.PreparedInterior` and `bindings` a slice of `compose.FormatterBinding`.
+
+```go
+items, err := host.Items()
+if err != nil { return err }
+if len(items) != 2 { return errors.New("expected two column blocks") }
+children := make([]compose.Content, len(items))
+for i, item := range items {
+    children[i], err = item.Content()
+    if err != nil { return err }
+}
+container, err := compose.NewContainer("columns", children...)
+if err != nil { return err }
+interior, err := container.BindInterior(host)
+if err != nil { return err }
+interiors = append(interiors, interior)
+bindings = append(bindings, compose.FormatterBinding{
+    Container: container, Callback: TwoColumns{Gap: gap},
+})
+```
+
+Use a new container for each occurrence, even when both names and
+texts match. Its capability connects the original host to the callback.
+The host already supplies the CSS wrapper. Reserve `NewContainerContent`
+for a standalone panel. Discard the batch if any declaration fails.
+
+**Run the formatter inside page search.** Start with a
+[pagination configuration](../../pagelayout/README.md#paginate-and-deliver-a-document)
+for the prepared document, its session, backend and template catalog.
+The example's eligibility function permits just the wide template on
+page 1 and the narrow one on page 2.
+
+```go
+execution, err := compose.NewExecution(compose.ExecutionConfig{Formatters: bindings})
+if err != nil { return err }
+defer execution.Close()
+cfg.Interiors, cfg.Containers = interiors, execution
+run, err := pagelayout.NewPagination(cfg)
+if err != nil { return err }
+result, err := run.Paginate(ctx, run.InitialState())
+if err != nil { return err }
+if !result.Complete() { return errors.New("incomplete pagination") }
+```
+
+Keep the execution live through the last search. Omit a layout service
+borrowing the document session from `ExecutionConfig.Services`. The
+parent fitter already holds that session. Registering such a service
+causes `content.ErrSessionBusy`. Inside the formatter use `r.Services`
+with the exact `r.Items` from this call. Each child may be tried at
+several widths. Place one complete result from this call for each child,
+including empty blocks. Services expire on return. See the [native
+profile](../../pagelayout/content/README.md#arrange-the-original-child-blocks)
+for supported subtrees and restrictions.
+
+| Main frame | Selected host | Gap | Track width | Height | Right paragraph on page |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 412 × 87 px | First | 12 | 200 | 58.59375 | (225, 23) |
+| 272 × 118 px | Second | 20 | 126 | 117.1875 | (159, 23) |
+
+Both frames start at (13, 23) CSS px. The second host's 196 px tracks
+on page 1 would need another 58.59375 px. The formatter runs again
+on page 2 and wraps the same children into three and four lines.
+The two attempts made one formatter call for the first host and two
+for the second. The default total loss was 2,106,608 units. Counts and
+loss are observations for this fixture.
+
+**Deliver the selection.** Return each completed span's `Selected()`
+sequence from the function that owns the execution. After it closes,
+close any separate direct layout service and then the document session.
+Keep borrowed fonts available. Call
+[`Sequence.Shipout`](../../pagelayout/README.md#render-selected-pages)
+on each selection and [`paint.WalkPage`](../../pagelayout/paint/README.md#order-and-placement)
+on each delivered page. The walker visits each chosen child once.
+The [delivery tests](../internal/integration/columns_delivery_test.go)
+also compare glyph positions for both formatters after closure.
 
 ## Return the authored paragraphs
 

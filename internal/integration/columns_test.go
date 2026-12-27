@@ -25,7 +25,13 @@ func prepareColumnsDocument(t *testing.T, markup string) columnsDocument {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := prepareAuthoredContent(t, doc)
+	// Declaration tests also cover routed material without an owning link.
+	// Those documents support inspection but cannot be paginated.
+	return openColumnsDocument(t, prepareAuthoredContent(t, doc), seen)
+}
+
+func openColumnsDocument(t *testing.T, run authoredRun, seen authoredObservation) columnsDocument {
+	t.Helper()
 	fitter := &boxFitter{GroupFitter: prep.FittingAdapter()}
 	d := columnsDocument{run: run, seen: seen, fitter: fitter}
 	before := d.counts()
@@ -71,9 +77,19 @@ func (d columnsDocument) checkPreparation(t *testing.T, texts []string) []conten
 
 func prepareColumns(t *testing.T) columnsFixture {
 	t.Helper()
-	story := authoredColumnsStory()
-	doc := prepareColumnsDocument(t, story.html)
-	run := doc.run
+	return prepareColumnsStory(t, authoredColumnsStory())
+}
+
+// Plan the observed source before preparation. Direct trials and page
+// searches borrow the same session, including when A and B surround C.
+func prepareColumnsStory(t *testing.T, story authoredStory) columnsFixture {
+	t.Helper()
+	source, seen, err := observeAuthored(story.name, story.html)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := prepareAuthored(t, source)
+	doc := openColumnsDocument(t, run, seen)
 	before := run.calls.counts()
 	groups := doc.checkPreparation(t, story.text)
 	host := singleAuthoredHost(t, run, doc.seen)
@@ -89,9 +105,15 @@ func prepareColumns(t *testing.T) columnsFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkAuthoredArgumentParagraphs(t, run, args, story.element, story.text)
-	f := columnsFixture{doc, host, args, groups, sources}
-	f.checkCalls(t, "inspection", columnCalls{preflights: 1, preparations: 2, typography: before})
+	left := slices.Index(story.roles, "L")
+	if len(args) != 2 || left < 0 || left+1 >= len(story.roles) || story.roles[left+1] != "R" {
+		t.Fatal("expected the two original divs in L, R order")
+	}
+	for i, arg := range args {
+		checkArgumentParagraph(t, run, arg, story.element, groups[left+i], story.text[left+i])
+	}
+	f := columnsFixture{doc, host, args, groups[left : left+2], sources}
+	f.checkCalls(t, "inspection", columnCalls{preflights: 1, preparations: len(groups), typography: before})
 	return f
 }
 
@@ -214,42 +236,53 @@ func (f columnsFixture) direct(t *testing.T, width float32) [2]columnControl {
 	return out
 }
 
-func TestColumnsControls(t *testing.T) {
-	f := prepareColumns(t)
+// Pin the actual breaks independently of both the formatter and the
+// paginator. The same full-width texts apply inside the unbound host.
+func columnLines(t *testing.T, width float32) [2][]string {
+	t.Helper()
+	switch width {
+	case 200, 196:
+		return [2][]string{{"Save the original", "catalogue."}, {"Verify the copy before", "installing the update."}}
+	case 130, 126:
+		return [2][]string{{"Save the", "original", "catalogue."}, {"Verify the copy", "before", "installing the", "update."}}
+	case 272:
+		return [2][]string{{authoredLeft}, {"Verify the copy before installing", "the update."}}
+	case 154:
+		return [2][]string{{"Save the original", "catalogue."}, {"Verify the copy", "before installing", "the update."}}
+	case 319:
+		return [2][]string{{authoredLeft}, {"Verify the copy before installing the", "update."}}
+	case 412:
+		return [2][]string{{authoredLeft}, {authoredRight}}
+	}
+	t.Fatalf("no reference line breaks at %g px", width)
+	return [2][]string{}
+}
+
+func (f columnsFixture) referenceColumns(t *testing.T, width float32) [2]columnControl {
+	t.Helper()
 	wantBounds := [2]layout.IntrinsicWidths{
 		{MinContent: 83.63281, MaxContent: 225.23438},
 		{MinContent: 77.29492, MaxContent: 361.77734},
 	}
-	leftTwo := []string{"Save the original", "catalogue."}
-	leftThree := []string{"Save the", "original", "catalogue."}
-	rightTwo := []string{"Verify the copy before", "installing the update."}
-	rightFour := []string{"Verify the copy", "before", "installing the", "update."}
-	controls := make(map[float32][2]columnControl)
-	for _, tc := range []struct {
-		width       float32
-		left, right []string
-	}{
-		{200, leftTwo, rightTwo},
-		{130, leftThree, rightFour},
-		{272, []string{authoredLeft}, []string{"Verify the copy before installing", "the update."}},
-		{196, leftTwo, rightTwo},
-		{126, leftThree, rightFour},
-		{154, leftTwo, []string{"Verify the copy", "before installing", "the update."}},
-		{319, []string{authoredLeft}, []string{"Verify the copy before installing the", "update."}},
-		{412, []string{authoredLeft}, []string{authoredRight}},
-	} {
-		pair := f.direct(t, tc.width)
-		for i, lines := range [][]string{tc.left, tc.right} {
-			got := pair[i]
-			if got.bounds != wantBounds[i] {
-				t.Fatalf("child %d at %g px: bounds %+v, want %+v", i, tc.width, got.bounds, wantBounds[i])
-			}
-			height := float32(len(lines)) * authoredLineHeight
-			if p := got.block.parts[0]; !slices.Equal(p.lines, lines) || got.block.height != height {
-				t.Fatalf("child %d at %g px: %q, height %g, want %q, height %g", i, tc.width, p.lines, got.block.height, lines, height)
-			}
+	pair := f.direct(t, width)
+	for i, lines := range columnLines(t, width) {
+		got := pair[i]
+		if got.bounds != wantBounds[i] {
+			t.Fatalf("child %d at %g px: bounds %+v, want %+v", i, width, got.bounds, wantBounds[i])
 		}
-		controls[tc.width] = pair
+		height := float32(len(lines)) * authoredLineHeight
+		if p := got.block.parts[0]; !slices.Equal(p.lines, lines) || got.block.height != height {
+			t.Fatalf("child %d at %g px: %q, height %g, want %q, height %g", i, width, p.lines, got.block.height, lines, height)
+		}
+	}
+	return pair
+}
+
+func TestColumnsControls(t *testing.T) {
+	f := prepareColumns(t)
+	controls := make(map[float32][2]columnControl)
+	for _, width := range []float32{200, 130, 272, 196, 126, 154, 319, 412} {
+		controls[width] = f.referenceColumns(t, width)
 	}
 
 	// The HTML host still stacks both full-width blocks without a gap.

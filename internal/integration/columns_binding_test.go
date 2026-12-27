@@ -12,8 +12,8 @@ import (
 	"github.com/npillmayer/tyse-api/compose"
 )
 
-// Only the application keeps the pair. The panel retains the capability
-// and logical children, while the binding supplies the executable code.
+// Only caller-managed trials need a separate panel. In document flow the
+// original HTML block already supplies the wrapper.
 type arrangement struct {
 	host    content.SourceRef
 	panel   compose.Content
@@ -28,14 +28,20 @@ func arrange(host content.SourceRef, name string, formatter compose.ContainerFor
 	if err != nil {
 		return arrangement{}, fmt.Errorf("%s: %w", host.Path, err)
 	}
-	panel, err := compose.NewContainerContent(container, compose.BlockOptions{})
-	if err != nil {
-		return arrangement{}, fmt.Errorf("%s: %w", host.Path, err)
-	}
 	return arrangement{
-		host: host, panel: panel,
+		host:    host,
 		binding: compose.FormatterBinding{Container: container, Callback: formatter},
 	}, nil
+}
+
+// Give a standalone declaration a CSS wrapper for Execution.Fill.
+func (a *arrangement) makePanel() error {
+	panel, err := compose.NewContainerContent(a.binding.Container, compose.BlockOptions{})
+	if err != nil {
+		return fmt.Errorf("%s: %w", a.host.Path, err)
+	}
+	a.panel = panel
+	return nil
 }
 
 var (
@@ -109,6 +115,9 @@ func (d columnsDocument) bindColumns(newFormatter columnsFactory) ([]arrangement
 		}
 		staged[i], err = declareColumns(host, newFormatter)
 		if err != nil {
+			return nil, nil, err
+		}
+		if err := staged[i].makePanel(); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -203,6 +212,9 @@ func TestColumnsDeclaration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := other.makePanel(); err != nil {
+		t.Fatal(err)
+	}
 	checkUnboundColumns(t, execution, other)
 	traces.checkIdle(t, 1)
 	d.checkCalls(t, "unbound lookup", before)
@@ -284,6 +296,9 @@ func TestColumnsDeclarationInputs(t *testing.T) {
 				traces.checkIdle(t, 0)
 			} else {
 				if err != nil {
+					t.Fatal(err)
+				}
+				if err := pair.makePanel(); err != nil {
 					t.Fatal(err)
 				}
 				args := checkColumnsPanel(t, h, pair)

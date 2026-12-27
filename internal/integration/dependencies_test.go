@@ -9,14 +9,14 @@ import (
 )
 
 // Inspect production imports separately. The integration tests themselves
-// deliberately connect both packages to concrete preparation and painting.
+// deliberately connect the API and CSS packages to preparation and painting.
 func TestProductionDependencies(t *testing.T) {
 	const root = "github.com/npillmayer/"
-	for _, pkg := range []string{"compose", "flow"} {
+	for _, pkg := range []string{"tyse-api/compose", "tyse-api/flow", "css-box-layout/layout", "css-box-layout/registers", "css-box-layout/text"} {
 		t.Run(pkg, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			name := root + "tyse-api/" + pkg
+			name := root + pkg
 			out, err := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-deps", name).CombinedOutput()
 			if err != nil {
 				t.Fatalf("inspect imports: %v\n%s", err, out)
@@ -25,8 +25,8 @@ func TestProductionDependencies(t *testing.T) {
 				if path == name {
 					continue
 				}
-				if path == root+"pagelayout" {
-					t.Errorf("%s imports the document paginator", name)
+				if path == root+"pagelayout" || strings.HasPrefix(pkg, "css-box-layout/") && strings.HasPrefix(path, root+"pagelayout/") {
+					t.Errorf("%s imports %s", name, path)
 				}
 				for _, prefix := range []string{
 					root + "tyse-api", root + "tyse",

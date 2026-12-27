@@ -20,6 +20,13 @@
 // pagelayout.PaginationConfig.Interiors. The producer execution and layout
 // service can close before search. Keep the document session open for fitting.
 //
+// For an indivisible arrangement, pass the host's whole block items to
+// [NewContainer] and call [Container.BindInterior] on that same host.
+// Install the result in pagelayout.PaginationConfig.Interiors and supply
+// the matching [Execution] in Containers through the last page trial.
+// Use the callback's [LayoutServices] for the original children. Leave
+// the active document session out of [ExecutionConfig.Services].
+//
 // For supplied paragraphs use [NewTextService]. [LayoutService.PrepareText]
 // takes literal UTF-8 and a resolved style. [LayoutService.PrepareGroup] accepts
 // a complete paragraph, preserving mixed styles, paint and source ranges.

@@ -197,8 +197,23 @@ func (e *Execution) Intrinsic(ctx context.Context, c Container, q layout.Contain
 // ComposeContainer invokes the formatter identified by key for a native
 // layout.ContainerExecutor request. Use [Execution.Compose] with a declaration.
 func (e *Execution) ComposeContainer(ctx context.Context, key layout.Capability, q layout.ContainerRequest) (Box, error) {
+	return e.composeContainer(ctx, key, q, nil)
+}
+
+// ComposeArrangement implements [content.ArrangementExecutor] for a host
+// declared with [Container.BindInterior]. Only the document fitter supplies
+// the live child view. The formatter receives the usual [ComposeRequest].
+func (e *Execution) ComposeArrangement(ctx context.Context, key layout.Capability, q layout.ContainerRequest, children content.ChildLayouts) (Box, error) {
+	if nilBackend(children) {
+		return Box{}, ErrInvalidRequest
+	}
+	return e.composeContainer(ctx, key, q, children)
+}
+
+func (e *Execution) composeContainer(ctx context.Context, key layout.Capability, q layout.ContainerRequest, children content.ChildLayouts) (Box, error) {
 	var out Box
 	err := e.invoke(ctx, func(r *hookRun) error {
+		r.children = children
 		var err error
 		out, err = r.compose(key, q)
 		return err
@@ -212,8 +227,23 @@ func (e *Execution) ComposeContainer(ctx context.Context, key layout.Capability,
 // MeasureContainer returns the bound formatter's intrinsic widths in CSS pixels.
 // A formatter without [IntrinsicFormatter] returns layout.ErrUnsupportedCapability.
 func (e *Execution) MeasureContainer(ctx context.Context, key layout.Capability, q layout.ContainerRequest) (layout.IntrinsicWidths, error) {
+	return e.measureContainer(ctx, key, q, nil)
+}
+
+// MeasureArrangement implements [content.ArrangementExecutor] for a host
+// declared with [Container.BindInterior]. The formatter receives only
+// measurement services for the duration of its [MeasureRequest].
+func (e *Execution) MeasureArrangement(ctx context.Context, key layout.Capability, q layout.ContainerRequest, children content.ChildMeasurements) (layout.IntrinsicWidths, error) {
+	if nilBackend(children) {
+		return layout.IntrinsicWidths{}, ErrInvalidRequest
+	}
+	return e.measureContainer(ctx, key, q, children)
+}
+
+func (e *Execution) measureContainer(ctx context.Context, key layout.Capability, q layout.ContainerRequest, children content.ChildMeasurements) (layout.IntrinsicWidths, error) {
 	var out layout.IntrinsicWidths
 	err := e.invoke(ctx, func(r *hookRun) error {
+		r.children = children
 		var err error
 		out, err = r.measure(key, q)
 		return err
@@ -243,4 +273,5 @@ func (e *Execution) ProduceContent(ctx context.Context, key layout.Capability) (
 }
 
 var _ layout.ContainerExecutor = (*Execution)(nil)
+var _ content.ArrangementExecutor = (*Execution)(nil)
 var _ content.ProducerExecutor = (*Execution)(nil)

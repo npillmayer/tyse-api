@@ -2,22 +2,23 @@
 
 **Stage B1 · Design and implementation.** An author marks an HTML
 element as an extension call. TySE supplies the participating children
-as prepared `compose.Content` values. The extension combines them into
-**one new `Content` value for the element's interior**. The host retains
-its place in the document and its CSS decoration.
+as prepared `compose.Content` values. A producer groups the material
+into a sequence or a formatter arranges it at each trial width. Both
+paths install a checked `content.PreparedInterior` at the original host.
+The host retains its place in the document and its CSS decoration.
 
-**Implemented through [B1.5](#b15--try-a-user-defined-arrangement-in-isolation).**
+**Implemented through [B1.6](#b16--put-the-columns-back-into-document-flow).**
 The [runnable Go example](../compose/admonition_example_test.go) adds a
 heading to an authored warning and keeps it with the first paragraph.
-The remainder can reflow in a narrower frame. The [columns example](../compose/README.md#try-two-column-layouts)
-arranges two prepared blocks at widths chosen by the caller. The examples
-play the role of the application. Placing the columns during page search
-and registering extensions in the TySE CLI remain open.
+The remainder can reflow in a narrower frame. The [columns example](../compose/README.md#arrange-authored-blocks-during-page-search)
+arranges two prepared blocks at widths chosen during page search.
+The examples play the role of the application. Passing a kept warning
+to a formatter and registering extensions in the TySE CLI remain open.
 
 | Extension | Result constructed once per occurrence | What happens when the frame changes |
 | --- | --- | --- |
 | [Admonition](#the-admonition) | A sequence with a generated heading kept together with the first authored paragraph | The fitter wraps the text, respects the keep and can continue later paragraphs in another frame. |
-| [Columns formatter](#the-columns-formatter) | A panel with two authored blocks, paired with a separate formatter binding | The bound formatter chooses child widths and returns one indivisible row or stack per trial. |
+| [Columns formatter](#the-columns-formatter) | A host binding for two authored blocks, paired with a separate formatter binding | The bound formatter chooses child widths and returns one indivisible row or stack per trial. |
 
 The design combines **declarative composition** for reading order and
 page breaks with **user-defined formatters** for spatial arrangements.
@@ -54,7 +55,7 @@ is no public `compose.Arrange` or producer method of that name.
 | --- | --- | --- |
 | `Sequence(a, b, …)` | An ordered group of blocks with their paragraph boundaries, styles and break constraints intact. | The structural fitter considers ordinary legal breaks. |
 | `Keep(a, b, …)` | A sequence that must fit wholly in one frame. Lines may wrap. | The fitter excludes every break within and between the members. |
-| `Arrange(formatter, a, b, …)` | Ordered children and a capability identifying a user-defined formatter. | The caller supplies a width. The formatter lays out the interior. The caller can place or defer the whole panel. |
+| `Arrange(formatter, a, b, …)` | Ordered children and a capability identifying a user-defined formatter. | The document fitter or a direct caller supplies the width. The formatter lays out the interior. The whole host can be deferred. |
 
 `Sequence` and `Keep` are declarative. The fitter can inspect the
 constraints, offer alternative breaks and resume inside an unkept paragraph.
@@ -76,7 +77,8 @@ The [composition examples](Typst-Content-Composition.md) and the
 suggest three useful rules for TySE.
 
 1. **Make results usable as arguments.** A helper can return a complete
-   warning and another helper can place it in a column. For distinct
+   warning and another helper should be able to place it in a column.
+   [B1.7](#b17--place-the-admonition-in-a-column) addresses this case. For distinct
    inputs, `Sequence(Sequence(a, b), c)` and `Sequence(a, Sequence(b, c))`
    should have the same reading order and legal breaks. This freedom to
    regroup stops at a keep, a styled host or a formatter boundary.
@@ -189,7 +191,7 @@ and above. Below 320 px it gives each child the full width and puts
 the gap between the blocks vertically.
 
 ```text
-columns = Arrange(TwoColumns{Gap: 12}, left, right)    // Content, once
+columns = Arrange(TwoColumns{Gap: 12}, left, right)    // declaration, once
 
 // Inside TwoColumns.Compose for one trial
 w = (contentWidth - Gap) / 2
@@ -205,19 +207,22 @@ row = HBox(Layout(left, w), HSpace(Gap), Layout(right, w))  // Box
 At 412 × 58 px the row is too tall. [`Execution.Fill`](../internal/integration/columns_fit_test.go)
 returns the untouched panel. Trying that remainder at 272 × 118 px
 rewraps both original children and consumes the panel completely.
-Both policies reproduce a fresh trial at the new width. The application
-chooses those rectangles. B1.6 will ask the paginator to make the choice.
+Both policies reproduce a fresh trial at the new width. In this
+[standalone example](../compose/README.md#try-two-column-layouts) the
+application chooses the rectangles. In [document flow](#what-changes-in-document-flow)
+the paginator can try both receivers on the same page or carry the
+pending host to a later page.
 
 ### Where does the procedure live?
 
-Keep the immutable declaration in `Content` and the executable Go
+Keep the immutable declaration in the container and the executable Go
 formatter in the job's [`compose.Execution`](../compose/execution.go).
 For example, two occurrences can share the HTML name `columns` and use
 different gaps. Each gets its own [capability](../../css-box-layout/layout/extension.go),
 an opaque identifier that survives copying.
 
 ```text
-Content for one occurrence             Bindings for this job
+Declaration for one occurrence         Bindings for this job
   children = [left, right]
   capability = K1 ───────────────────► K1 → TwoColumns{Gap: 12}
                                        K2 → TwoColumns{Gap: 20}
@@ -226,16 +231,18 @@ Content for one occurrence             Bindings for this job
 **Binding decision for Go callers.** Stage one pair per occurrence
 before layout. The [application helper](../internal/integration/columns_binding_test.go)
 creates a fresh [`Container`](../compose/hooks.go) for the ordered
-children. [`NewContainerContent`](../compose/block.go) makes the panel.
-The second half of the pair is a `FormatterBinding` containing that
-same container and the Go callback. The gap belongs to the callback.
+children. For a caller-managed panel use [`NewContainerContent`](../compose/block.go).
+For a document use [`Container.BindInterior(host)`](../compose/interior.go)
+with the exact host used for extraction. Both paths pair the declaration
+with a `FormatterBinding` containing that same container and the Go
+callback. The gap belongs to the callback.
 
 Collect the pairs locally, then call `NewExecution` once with all the
 bindings. If any marker, factory or binding fails, discard the set
-before publishing any panels. The execution copies the bindings and
-borrows the service. The application may drop its copies or use them
-to build a second execution. Closing one execution releases its own
-references. Each panel still describes its children and capability.
+before publishing any bindings. The execution copies the bindings.
+The application may drop its copies or use them to build a second
+execution. Closing one execution releases its own
+references. Each declaration still describes its children and capability.
 It cannot run the callback on its own.
 
 This solves explicit construction in Go. A future producer that creates
@@ -258,26 +265,33 @@ exercises this protocol with an HTML block and a generated caption.
 
 ### What changes in document flow?
 
-In B1.5 the document session is idle when each trial starts. The
-[execution](../compose/hook_run.go) checks the borrowed service, reserves
-it for the call and supplies temporary child services to the formatter.
-Those services expire on return. No parent is fitting the marked div,
-and its ordinary HTML children remain in the document.
+In a caller-managed trial, the document session is idle when
+[`Execution`](../compose/hook_run.go) reserves a layout service. The
+standalone panel has a wrapper of its own. In document flow the
+marked div already supplies that wrapper. Two changes put the
+**same formatter** to work there.
 
-B1.6 has two additional obligations.
+1. **Bind the original children once.** After preparation, install
+   `container.BindInterior(host)` through `PaginationConfig.Interiors`.
+   Set `PaginationConfig.Containers` to the execution holding the
+   matching formatter. Keep [`DocumentBlock`](../compose/README.md#reflow-a-warning-in-a-document)
+   for independently generated paragraphs in an empty host.
+2. **Lend child access for one trial.** The document fitter already
+   holds the session. It supplies [scoped operations](../../pagelayout/content/arrangement_access.go)
+   for the exact ordered children, under the same reservation and page
+   budget. Registering a service borrowing that session would cause
+   `content.ErrSessionBusy`. During composition the formatter may try
+   several widths and must place one complete result per child from
+   the current call. Access expires on return.
 
-1. **Install the arrangement once.** Today's [responsive document binding](../../pagelayout/content/container.go)
-   accepts whole, independently generated paragraphs. A binding for
-   authored children must account for the original blocks and preserve
-   the host's CSS edges. The selected interior must be their only
-   appearance in the host.
-2. **Authorize child work during a parent fit.** The document fitter
-   already holds the session. A second public call through a service
-   borrowing it fails with [`content.ErrSessionBusy`](../../pagelayout/doc/API.md#responsive-boxes-in-document-flow).
-   The parent needs to grant access to just these children for this
-   trial, retain control of its own progress and revoke access on
-   return. Unrelated calls must still fail. The [busy-session test](../compose/hook_lifecycle_test.go)
-   guards that boundary.
+For A, the marked div and B in sequence, a 412 × 87 px frame holds
+A alone. A and the row would need 87.890625 px. The next frame is
+272 × 148 px. Equal columns followed by B occupy 146.484375 px.
+Substituting the adaptive callback produces a stack and B in 129.1875 px.
+The [selected interior](../../pagelayout/doc/API.md#authored-arrangements-in-document-flow)
+accounts for the children's owning links and supplies their only
+appearance during painting. The ordinary unbound document remains
+available from the same preparation.
 
 The row tests one idea behind a flex layout extension. Full CSS Flexbox
 also needs property validation, flex item generation and sizing rules.
@@ -330,12 +344,12 @@ everything themselves.
    and collect the prefixes for all marked hosts. One document preparation
    covers their text and the original paragraphs.
 3. **Construct the interior once.** After normalization and preparation,
-   give the producer the participating blocks as [`Content`](../compose/content.go).
-   Validate its result and collect all bindings before fitting.
+   extract the participating blocks as [`Content`](../compose/content.go).
+   Bind the producer's sequence or the formatter's container to the
+   original host. Collect all bindings before fitting.
 4. **Try the interior at each candidate width.** The fitter considers
-   breaks in a sequence. For an arrangement the caller requests a
-   complete box from its formatter. B1.6 will put that request inside
-   page search.
+   breaks in a sequence. For an arrangement the document fitter asks
+   the formatter for one complete box at the resolved content width.
 
 [Source children and layout items](../../pagelayout/doc/CONTENT-LOADING.md#from-html-to-unsized-boxes)
 can differ. CSS can suppress a child, routing can assign a subtree to
@@ -366,9 +380,10 @@ already prepared children remains an open case.
 **Structural fitting.** [TySE's renderer](../../tyse/internal/typeset/render.go)
 plans the document before preparing it. After preparation the application
 supplies the [checked bindings](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow)
-in `PaginationConfig.Interiors`. The main fitter reads their child lists
-and keeps in a private copy of the root and bound hosts. It shares the
-original paragraph subtrees, preserving source order and anchors.
+in `PaginationConfig.Interiors`. The main fitter uses a private copy
+of the root and bound hosts. Sequences share the original paragraph
+subtrees. Arrangements use an indivisible leaf with access to the
+prepared child blocks. Both preserve source order and anchors.
 The fitter excludes breaks inside a keep. The paginator checks planned
 forced stops against that program and scores the legal alternatives.
 Preparing a heading without installing its binding leaves ordinary
@@ -530,14 +545,21 @@ go test ./internal/integration -run '^TestColumnsExample$' -count=1 -v
 
 ### B1.6 — Put the columns back into document flow
 
-Use B1.2's host association as a model for a binding that admits the
-original divs. Design [scoped access during the parent fit](#what-changes-in-document-flow)
-before connecting the B1.5 formatter. Keep the row indivisible.
+**Exit check passed.** The [document example](../internal/integration/columns_document_example_test.go)
+installs two independent occurrences with gaps of 12 and 20 px. The
+first fits on the wide page. The second retries at the narrower width.
+The [delivery tests](B1.6-PLAN.md#9-deliver-and-replay-the-selected-interior)
+reproduce the selected paragraphs and glyphs after closure. Missing
+or stale children, expired services, cancellation and callback failures
+publish no partial row.
 
-**Exit check.** Force [the narrower retry](#the-columns-formatter).
-Only the selected row paints. Reject missing children, results from
-another trial and use of expired services. Cancellation and formatter
-errors publish no partial selection. Job cleanup releases all bindings.
+Run the [example](../compose/README.md#arrange-authored-blocks-during-page-search)
+from `tyse-api`. The [implementation record](B1.6-PLAN.md#10-review-and-publish-the-contract)
+gives the measured trials, loss and limits.
+
+```sh
+go test ./internal/integration -run '^TestColumnsDocumentExample$' -count=1 -v
+```
 
 ### B1.7 — Place the admonition in a column
 

@@ -89,6 +89,9 @@ func (f columnsFixture) declare(t *testing.T, formatter compose.ContainerFormatt
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := pair.makePanel(); err != nil {
+		t.Fatal(err)
+	}
 	return pair
 }
 

@@ -18,7 +18,10 @@ type sequenceScope struct {
 }
 
 func (i *invocation) produceInterior(host Content, b ProducerBinding) (content.PreparedInterior, error) {
-	if err := i.checkInteriorInputs(host); err != nil {
+	if err := checkInteriorInputs(host, i.inputs); err != nil {
+		return content.PreparedInterior{}, err
+	}
+	if _, err := i.run.service(host); err != nil {
 		return content.PreparedInterior{}, err
 	}
 	scope := &sequenceScope{i: i, id: &sequenceIdentity{}}
@@ -40,37 +43,6 @@ func (i *invocation) produceInterior(host Content, b ProducerBinding) (content.P
 	return scope.bind(host, out)
 }
 
-// Check the extraction against the whole host before exposing any inputs.
-// The engine checks the supported source and paragraph shapes at binding.
-func (i *invocation) checkInteriorInputs(host Content) error {
-	if !host.Valid() || host.Empty() || !host.data.root.Valid() || host.data.service != nil ||
-		host.data.continuation.Valid() || host.data.prepared.Document() == nil {
-		return ErrInvalidContent
-	}
-	if _, err := i.run.service(host); err != nil {
-		return err
-	}
-	children, err := host.data.prepared.Children(host.data.root, content.FitContinuation{})
-	if err != nil {
-		return err
-	}
-	if len(i.inputs) == 0 {
-		return fmt.Errorf("%w: expected at least one host child", ErrUnadmittedContent)
-	}
-	if len(i.inputs) != len(children) {
-		return fmt.Errorf("%w: got %d inputs for %d host children", ErrUnadmittedContent, len(i.inputs), len(children))
-	}
-	for j, c := range i.inputs {
-		d := c.data
-		if d.scope == nil || d.scope.parent != host.data || d.scope.ordinal != children[j].Ordinal ||
-			d.root != children[j].Box || d.prepared.ID() != host.data.prepared.ID() ||
-			d.service != nil || d.continuation.Valid() || d.empty {
-			return fmt.Errorf("%w: expected whole host child %d", ErrUnadmittedContent, j)
-		}
-	}
-	return nil
-}
-
 func (s *sequenceScope) leafCount() int {
 	n := len(s.i.inputs)
 	if s.prefix.Valid() {
@@ -82,17 +54,11 @@ func (s *sequenceScope) leafCount() int {
 // Compare the issued handles, even for another extraction of the same root.
 // Only authored blocks index the input list by their extraction ordinal.
 func (s *sequenceScope) issued(c Content) bool {
-	if !c.Valid() {
-		return false
-	}
-	if c == s.prefix {
+	if s.prefix.Valid() && c == s.prefix {
 		return true
 	}
-	if c.data.scope == nil {
-		return false
-	}
-	j := c.data.scope.ordinal
-	return j >= 0 && j < len(s.i.inputs) && s.i.inputs[j] == c
+	_, ok := s.i.authoredOrdinal(c)
+	return ok
 }
 
 func (s *sequenceScope) Check() error { return s.i.check() }
@@ -203,12 +169,9 @@ func (s *sequenceScope) bind(host, out Content) (content.PreparedInterior, error
 	if err != nil {
 		return content.PreparedInterior{}, err
 	}
-	children := make([]content.PreparedInput, len(leaves))
-	for j, leaf := range leaves {
-		children[j], err = leaf.preparedInput()
-		if err != nil {
-			return content.PreparedInterior{}, err
-		}
+	children, err := preparedInputs(leaves)
+	if err != nil {
+		return content.PreparedInterior{}, err
 	}
 	return content.BindSequenceWithKeeps(root, out.data.keeps, children...)
 }

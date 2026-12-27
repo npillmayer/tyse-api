@@ -131,7 +131,8 @@ func (r *hookRun) enter(key layout.Capability, inputs []Content) (*invocation, e
 }
 
 // An authored request has one source of child access. Check the original
-// extraction and match its ordered native scopes before entering user code.
+// extraction and match its ordered native scopes, including each checked
+// child sequence, before entering user code.
 // No public service can substitute for the parent's borrowed view.
 func (r *hookRun) admitInputs(key layout.Capability, inputs []Content) error {
 	if r.children != nil {
@@ -302,6 +303,11 @@ func (i *invocation) inputOrdinal(c Content) (int, bool) {
 	for d := c.data; d != nil; {
 		for ordinal, input := range i.inputs {
 			if d == input.data {
+				return ordinal, true
+			}
+			// A checked sequence exposes its exact issued leaves. Their
+			// original extraction paths do not pass through the new child.
+			if input.data.checked != nil && slices.Contains(input.data.logical, Content{d}) {
 				return ordinal, true
 			}
 		}

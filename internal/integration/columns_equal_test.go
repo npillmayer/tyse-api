@@ -12,9 +12,15 @@ import (
 func (s authoredSources) checkEqualRow(t *testing.T, row compose.Box, width, gap float32, controls [2]columnControl) {
 	t.Helper()
 	left, right := controls[0].block, controls[1].block
+	children := checkEqualTracks(t, row, width, max(left.height, right.height), gap)
+	s.checkColumnChildren(t, children, (width-gap)/2, controls)
+}
+
+func checkEqualTracks(t *testing.T, row compose.Box, width, height, gap float32) []compose.Placement {
+	t.Helper()
 	info, ok := row.Info()
 	children := row.Children()
-	if !ok || info.Width != width || info.Height != max(left.height, right.height) || len(children) != 3 {
+	if !ok || info.Width != width || info.Height != height || len(children) != 3 {
 		t.Fatalf("at %g px: got row %+v with %d children", width, info, len(children))
 	}
 	track := (width - gap) / 2
@@ -25,7 +31,7 @@ func (s authoredSources) checkEqualRow(t *testing.T, row compose.Box, width, gap
 		}
 	}
 	checkColumnSpacer(t, children[1].Box, gap, 0)
-	s.checkColumnChildren(t, children, track, controls)
+	return children
 }
 
 func TestColumnsEqual(t *testing.T) {

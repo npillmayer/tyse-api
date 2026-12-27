@@ -115,24 +115,30 @@ func (st *layoutServiceState) checkPreparations() error {
 	return nil
 }
 
-// Each extraction has its own continuation program. Scope keeps two
-// independent extractions of the same root from sharing a fitter.
+// Each extraction or child production has its own scope. Only copies
+// and remainders of that occurrence share its continuation program.
 func (st *layoutServiceState) fitter(input Content, prepared *content.PreparedSnapshot, session *content.PreparationSession) (*content.Fitter, error) {
-	key := fitterKey{preparation: prepared.ID(), root: input.data.root, scope: input.data.scope}
+	d := input.data
+	key := fitterKey{preparation: prepared.ID(), root: d.root, scope: d.scope}
 	fitter := st.fitters[key]
 	if fitter == nil {
 		var err error
-		if input.data.continuation.Valid() {
-			fitter, err = content.NewFitterFrom(prepared, session, input.data.continuation)
-		} else {
-			fitter, err = content.NewFitter(prepared, session, input.data.root)
+		switch {
+		case d.continuation.Valid():
+			fitter, err = content.NewFitterFrom(prepared, session, d.continuation)
+		case d.checked != nil:
+			fitter, err = content.NewFitterForInput(*d.checked, session)
+		default:
+			// Ordinary roots include tables, whose rows are outside
+			// the prepared block-item inspection profile.
+			fitter, err = content.NewFitter(prepared, session, d.root)
 		}
 		if err != nil {
 			return nil, err
 		}
 		st.fitters[key] = fitter
 	}
-	if input.data.service != nil && !fitter.Owns(input.data.continuation) {
+	if d.service != nil && !fitter.Owns(d.continuation) {
 		return nil, ErrInvalidContent
 	}
 	return fitter, nil

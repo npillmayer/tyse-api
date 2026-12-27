@@ -41,8 +41,10 @@ type ItemInfo struct {
 // are omitted; surviving children retain their original ordinals. A continued
 // descendant keeps its enclosing immediate item in the list without flattening.
 // An untouched child of a continued parent has Continued false.
-// A sequence exposes its blocks in the declared order, starting at ordinal
-// zero with the prepared prefix when present. Keeps introduce no extra items.
+// A callback group and a whole [Execution.ProduceSequenceChild] result
+// expose the declared blocks, starting at ordinal zero with the prepared
+// prefix when present. Keeps introduce no extra items. A remainder uses
+// the fitted sequence's ordinals and exact checkpoint.
 //
 // Invalid content returns an error; exhausted content returns no items and no
 // error. Empty-looking children remain until their obligations are consumed.
@@ -57,7 +59,7 @@ func (c Content) Items() ([]Item, error) {
 	if c.Empty() {
 		return nil, nil
 	}
-	if c.data.block.Valid() || c.data.sequence != nil {
+	if c.data.block.Valid() || c.data.sequence != nil || c.data.checked != nil {
 		var items []Item
 		for j, child := range c.data.logical {
 			kind := BlockItem
@@ -110,8 +112,8 @@ func (i Item) Info() (ItemInfo, bool) {
 // Paragraphs retain their original source group/owner and exact checkpoint, use
 // the offered width as their line measure, and expose no Items of their own.
 //
-// A sequence item returns the exact handle used to declare it. Authored blocks
-// preserve their extraction from the original host. Construction performs
+// A whole sequence item returns the exact handle used to declare it.
+// Items of a suffix project their own checkpoints. Construction performs
 // no layout and needs no live execution. A child of a service-bound parent
 // retains that qualification, even when untouched. Copies and remainders
 // share this extraction's scope. Another extraction is a separate trial.
@@ -120,7 +122,7 @@ func (i Item) Content() (Content, error) {
 	if !i.Valid() {
 		return Content{}, failure("item content", content.Box{}, ErrInvalidContent)
 	}
-	if i.parent.sequence != nil {
+	if i.parent.sequence != nil || i.parent.checked != nil {
 		return i.parent.logical[i.info.Ordinal], nil
 	}
 	if i.parent.block.Valid() {

@@ -54,21 +54,26 @@ func (o *columnPlayback) checkExpired(t *testing.T, item compose.Content) {
 	}
 }
 
-// Return from the binding scope before checking ownership. The closed
-// execution itself remains reachable through the fixture's cleanup.
 func (o *columnPlayback) selectPages(t *testing.T, f columnsFixture, policy columnsFormatter, sheets []columnSheet, fault error) (pagelayout.DocumentResult, *compose.Execution) {
 	t.Helper()
 	p := f.documentColumns(t, equalColumns, f.host)
-	formatter := &deliveryFormatter{policy, o, fault}
+	p.pairs[0].binding.Callback = policy
+	result, offers := o.paginate(t, p, loadColumnSheets(t, sheets...), fault)
+	return result, offers.Execution
+}
+
+// Return from the binding scope before checking ownership. Only the local
+// binding copy holds the observed callback. The closed execution itself
+// remains reachable through the fixture's cleanup.
+func (o *columnPlayback) paginate(t *testing.T, p columnsProgram, catalog *template.Catalog, fault error) (pagelayout.DocumentResult, *columnOffers) {
+	t.Helper()
+	pair := p.pairs[0]
+	formatter := &deliveryFormatter{pair.binding.Callback, o, fault}
 	o.formatter = weak.Make(formatter)
-	p.pairs[0].binding.Callback = formatter
-	e := openDocumentColumns(t, p.pairs...)
-	cfg := p.pageConfig(loadColumnSheets(t, sheets...), e)
-	ids := make([]string, len(sheets))
-	for i, s := range sheets {
-		ids[i] = s.id
-	}
-	cfg.Eligible = columnsPageOrder(ids...)
+	pair.binding.Callback = formatter
+	e := &columnOffers{Execution: openDocumentColumns(t, pair)}
+	cfg := p.pageConfig(catalog, e)
+	cfg.Eligible = columnsPageOrder(catalog.IDs()...)
 	r := startColumnRun(t, cfg)
 	o.paginator = weak.Make(r.Pagination)
 	input := r.InitialState()
@@ -84,12 +89,12 @@ func (o *columnPlayback) selectPages(t *testing.T, f columnsFixture, policy colu
 			t.Fatal("failed search published a partial row")
 		}
 	}
-	o.checkExpired(t, f.args[0])
 	return result, e
 }
 
-func (o *columnPlayback) release(t *testing.T, f columnsFixture, e *compose.Execution) {
+func (o *columnPlayback) release(t *testing.T, f columnsDocument, item compose.Content, e *compose.Execution) {
 	t.Helper()
+	o.checkExpired(t, item)
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +109,7 @@ func (o *columnPlayback) release(t *testing.T, f columnsFixture, e *compose.Exec
 	if !errors.Is(f.run.session.Check(f.run.prepared), content.ErrClosedSession) {
 		t.Fatal("session still live")
 	}
-	o.checkExpired(t, f.args[0])
+	o.checkExpired(t, item)
 	for range 5 {
 		runtime.GC()
 		if o.formatter.Value() == nil && o.paginator.Value() == nil {
@@ -114,8 +119,7 @@ func (o *columnPlayback) release(t *testing.T, f columnsFixture, e *compose.Exec
 	t.Fatalf("retained formatter=%t, paginator=%t", o.formatter.Value() != nil, o.paginator.Value() != nil)
 }
 
-func decoratedColumnStory() authoredStory {
-	story := authoredColumnsStory()
+func decoratePanel(story authoredStory) authoredStory {
 	story.html = strings.Replace(story.html, "</style>", `
 body > div { background-color:#fff1cf; border:1px solid #bc812c; padding:5px }
 body > div > div { background-color:#dcebf8 }
@@ -125,7 +129,7 @@ body > div > div { background-color:#dcebf8 }
 
 // A failed consumer must stop at the right column, leaving B untouched.
 // A later explicit delivery starts again with A on the first page.
-func (s authoredSources) interruptColumns(t *testing.T, seq *pagelayout.Sequence) {
+func (s authoredSources) interruptColumns(t *testing.T, seq *pagelayout.Sequence, want string) {
 	t.Helper()
 	stop := errors.New("stop at R")
 	var seen string
@@ -145,7 +149,7 @@ func (s authoredSources) interruptColumns(t *testing.T, seq *pagelayout.Sequence
 	var where *paint.Error
 	if !errors.Is(err, stop) || !errors.Is(err, pagelayout.ErrDelivery) || !errors.As(err, &where) ||
 		where.Page != 2 || where.Frame != 1 || !where.Occurrence.Valid() || !where.Paragraph.Valid() ||
-		report.Complete() || report.FailedPage() != 2 || len(report.CompletedPages()) != 1 || seen != "ALR" {
+		report.Complete() || report.FailedPage() != 2 || len(report.CompletedPages()) != 1 || seen != want {
 		t.Fatalf("interrupted delivery after %q: %+v, %v", seen, report, err)
 	}
 }
@@ -169,7 +173,7 @@ func TestColumnsDocumentDelivery(t *testing.T) {
 			t.Run(policy.name+"/"+tc.name, func(t *testing.T) {
 				story := surroundingColumnsStory()
 				if tc.decorated {
-					story = decoratedColumnStory()
+					story = decoratePanel(authoredColumnsStory())
 				}
 				f := prepareColumnsStory(t, story)
 				want := make([]columnPage, len(tc.sheets))
@@ -183,10 +187,10 @@ func TestColumnsDocumentDelivery(t *testing.T) {
 				before := f.counts()
 				reference := f.sources.deliverColumns(t, seq, want)
 				f.checkCalls(t, "delivery before closure", before)
-				observer.release(t, f, execution)
+				observer.release(t, f.columnsDocument, f.args[0], execution)
 				after := f.counts()
 				if len(want) == 2 {
-					f.sources.interruptColumns(t, seq)
+					f.sources.interruptColumns(t, seq, "ALR")
 				}
 				for range 2 {
 					pages := f.sources.deliverColumns(t, seq, want)
@@ -212,7 +216,7 @@ func TestColumnsDocumentDeliveryFailedJob(t *testing.T) {
 	if before.fits != 1 || len(observer.scopes) != 1 {
 		t.Fatalf("expected a single attempted L, got %+v", before)
 	}
-	observer.release(t, f, execution)
+	observer.release(t, f.columnsDocument, f.args[0], execution)
 	// Keep the failed job's diagnostic and exact retry state alive throughout
 	// the ownership check. No execution resources are needed for inspection.
 	if result.State().Info().NextPage != 1 || result.State().DocumentComplete() || len(result.State().Info().Heads) != 1 {

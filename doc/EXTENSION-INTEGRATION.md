@@ -7,18 +7,21 @@ into a sequence or a formatter arranges it at each trial width. Both
 paths install a checked `content.PreparedInterior` at the original host.
 The host retains its place in the document and its CSS decoration.
 
-**Implemented through [B1.6](#b16--put-the-columns-back-into-document-flow).**
+**Implemented through [B1.7](#b17--place-the-admonition-in-a-column).**
 The [runnable Go example](../compose/admonition_example_test.go) adds a
 heading to an authored warning and keeps it with the first paragraph.
 The remainder can reflow in a narrower frame. The [columns example](../compose/README.md#arrange-authored-blocks-during-page-search)
 arranges two prepared blocks at widths chosen during page search.
-The examples play the role of the application. Passing a kept warning
-to a formatter and registering extensions in the TySE CLI remain open.
+The [combined example](../internal/integration/columns_warning_example_test.go)
+passes the whole warning to that formatter. The examples play the role
+of the application. [B1.8](#b18--connect-both-extensions-to-tyse) covers
+registration and selection in TySE.
 
 | Extension | Result constructed once per occurrence | What happens when the frame changes |
 | --- | --- | --- |
 | [Admonition](#the-admonition) | A sequence with a generated heading kept together with the first authored paragraph | The fitter wraps the text, respects the keep and can continue later paragraphs in another frame. |
 | [Columns formatter](#the-columns-formatter) | A host binding for two authored blocks, paired with a separate formatter binding | The bound formatter chooses child widths and returns one indivisible row or stack per trial. |
+| [Warning in a column](#b17--place-the-admonition-in-a-column) | A checked warning in its original slot beside the second block, with one binding for the panel | Both children reflow from the beginning. The panel moves as a unit. |
 
 The design combines **declarative composition** for reading order and
 page breaks with **user-defined formatters** for spatial arrangements.
@@ -46,8 +49,12 @@ The fitter needs to know **where it may break**. An extension can decide
 **how to arrange the children** of an indivisible interior.
 
 The table uses shorthand. [`Execution.ProduceInterior`](../compose/README.md#return-the-authored-paragraphs)
-offers `Sequence` and `Keep` on the callback's services. Both return
-`Content` without choosing a width. `Arrange` stands for the application's
+and [`Execution.ProduceSequenceChild`](../compose/README.md#fill-a-warning-inside-a-panel)
+offer `Sequence` and `Keep` on the callback's services. These operations
+return groups scoped to the current call. The first entry point checks
+the final group and returns a document binding. The second returns
+the original child with the checked sequence attached as `Content`.
+Neither chooses a width. `Arrange` stands for the application's
 [declaration and binding steps](#where-does-the-procedure-live). There
 is no public `compose.Arrange` or producer method of that name.
 
@@ -77,10 +84,9 @@ The [composition examples](Typst-Content-Composition.md) and the
 suggest three useful rules for TySE.
 
 1. **Make results usable as arguments.** A helper can return a complete
-   warning and another helper should be able to place it in a column.
-   [B1.7](#b17--place-the-admonition-in-a-column) addresses this case. For distinct
-   inputs, `Sequence(Sequence(a, b), c)` and `Sequence(a, Sequence(b, c))`
-   should have the same reading order and legal breaks. This freedom to
+   warning and another helper can [place it in a column](#b17--place-the-admonition-in-a-column).
+   For distinct inputs, `Sequence(Sequence(a, b), c)` and
+   `Sequence(a, Sequence(b, c))` have the same reading order and legal breaks. This freedom to
    regroup stops at a keep, a styled host or a formatter boundary.
 2. **Carry the arrangement rule with the content.** Typst's `stack` and
    `grid` describe how children belong together. In TySE, “place these
@@ -245,10 +251,12 @@ execution. Closing one execution releases its own
 references. Each declaration still describes its children and capability.
 It cannot run the callback on its own.
 
-This solves explicit construction in Go. A future producer that creates
-new arrangements would need a way to return its staged bindings on
-success. Today's `ProduceInterior` constructs paragraph sequences within
-an execution whose bindings are already fixed.
+When a column contains a produced sequence, the application stages
+the two calls from the inside out. First run the producer with an idle
+document service. Close that execution and use its whole result in
+the container. Then create the formatter execution for page search.
+The producer has no access to the formatter registry. Returning a new
+arrangement from inside a producer remains an open case.
 
 The existing [formatter interfaces](../compose/hooks.go) separate two
 requests.
@@ -345,8 +353,9 @@ everything themselves.
    covers their text and the original paragraphs.
 3. **Construct the interior once.** After normalization and preparation,
    extract the participating blocks as [`Content`](../compose/content.go).
-   Bind the producer's sequence or the formatter's container to the
-   original host. Collect all bindings before fitting.
+   For a top-level host, bind the producer's sequence or the formatter's
+   container. For a sequence inside an arrangement, produce the child
+   first and bind only its parent. Collect all bindings before fitting.
 4. **Try the interior at each candidate width.** The fitter considers
    breaks in a sequence. For an arrangement the document fitter asks
    the formatter for one complete box at the resolved content width.
@@ -412,9 +421,9 @@ Keep the [existing module boundaries](API-REFACTORING.md#recommendation).
 - `tyse` selects Go implementations, supplies job services and manages
   diagnostics, resource lifetimes and publication. A possible home for
   compiled-in extensions is `tyse/internal/extensions`.
-- `tyse-api/compose` offers extension authors checked operations on
-  content and finished boxes. Introduce new public helpers only once
-  the two examples establish which operations belong together.
+- `tyse-api/compose` checks the extraction, callback inputs and results.
+  It exposes the same producer operations for a top-level sequence and
+  for a sequence used as an argument.
 - `pagelayout/content` owns the association with the source document,
   preparation and coverage checks. `css-box-layout` owns normalization,
   geometry and fitting. The paginator compares alternatives and freezes
@@ -422,11 +431,9 @@ Keep the [existing module boundaries](API-REFACTORING.md#recommendation).
 
 ## Recommended sequence for B1
 
-Each milestone ends in a testable result. Expand one milestone at a
-time into a detailed plan. Start in [integration tests](../internal/integration/)
-with explicit Go bindings, ordinary main flow and fixed frame dimensions.
-Keep the existing empty-host examples passing throughout. Decide the
-public API and CLI spelling once both examples work.
+The [integration tests](../internal/integration/) exercise explicit Go
+bindings, ordinary main flow and fixed frame dimensions. The remaining
+application work concerns extension selection, diagnostics and publication.
 
 | Milestones | Result to review before moving on |
 | --- | --- |
@@ -435,7 +442,8 @@ public API and CLI spelling once both examples work.
 | B1.4 | The admonition adds a heading and survives a page break. This is a useful stopping point. |
 | B1.5 | A Go formatter lays out the host's two children for caller-supplied rectangles. |
 | B1.6 | The document fitter invokes the formatter during page search. |
-| B1.7–B1.8 | The two operations compose, and TySE can enable each extension per job. |
+| B1.7 | A formatter takes a producer's checked result as a child. |
+| B1.8 | TySE can enable each extension per job. |
 
 ### B1.1 — Identify the authored arguments
 
@@ -563,18 +571,35 @@ go test ./internal/integration -run '^TestColumnsDocumentExample$' -count=1 -v
 
 ### B1.7 — Place the admonition in a column
 
-Use the same producer and formatter together. Construct the inner
-warning first and pass its result as the left child.
+The [Go example](../compose/README.md#use-the-whole-warning-in-a-column)
+uses the original admonition producer and `TwoColumns` formatter unchanged.
+Set `ParagraphPrefix.Parent` to the panel and `Host` to the section.
+Extract both children from the same panel. Call `ProduceSequenceChild`
+on the section and pass the result directly to
+`compose.NewContainer("columns", warning, right)`. Only the panel
+gets a document binding.
 
-```text
-warning = Sequence(Keep(H, P1), P2, P3)
-panel   = Arrange(TwoColumns{Gap: 12}, warning, right)
+**Exit check passed.** Who chooses the break depends on how the
+application uses the warning.
+
+- [Filled independently](B1.7-PLAN.md#5-return-the-checked-child-as-go-content)
+  at 412 × 170 px, the warning keeps the heading with P1 and splits at
+  byte 88 of P2. Its remainder can resume at 272 or 412 px. The whole
+  value remains available for the arrangement.
+- [Inside the panel](B1.7-PLAN.md#8-prove-deferral-page-search-and-source-ownership),
+  the formatter requests a complete warning at each track width. Page 1
+  holds A alone. Page 2 takes the entire narrower row and B. A failed
+  trial consumes neither child. [Delivery after closure](B1.7-PLAN.md#9-deliver-and-replay-the-selected-result)
+  reproduces the selected heading, paragraphs and glyphs.
+
+This supports a paragraph sequence in any direct slot of a top-level
+arrangement. Nested arrangements, fragmentable rows and recursive
+marker evaluation remain outside the contract. Run the
+[example](../internal/integration/columns_warning_example_test.go) from `tyse-api`.
+
+```sh
+go test ./internal/integration -run '^TestColumnsWarningExample$' -count=1 -v
 ```
-
-**Exit check.** The unchanged formatter lays out the warning at each
-column width. The outer row still moves as a unit. The same warning
-in ordinary flow can still split. This checks composition without
-requiring arbitrary nested HTML calls or fragmentable columns.
 
 ### B1.8 — Connect both extensions to TySE
 
@@ -608,6 +633,5 @@ file intact and cannot affect a subsequent job.
 - **Editing children.** What rules would allow omission, reordering or
   repetition? Copying a handle preserves source identity. A second
   occurrence needs its own identity and a policy for anchors.
-- **Public API.** Which parts of the invocation should an extension author
-  see in Go? Which values can be retained? A future Starlark adapter could
-  use the same boundaries once we have answers from both examples.
+- **Scripting.** How should a future Starlark adapter expose the Go
+  contract for immutable values and callback services that expire on return?

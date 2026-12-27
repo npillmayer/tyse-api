@@ -10,18 +10,27 @@
 // [Content.Items] and call [Item.Content] to extract a block or paragraph from
 // the available material without advancing its parent.
 //
-// [Execution.ProduceInterior] offers a producer three scoped operations.
+// [Execution.ProduceInterior] and [Execution.ProduceSequenceChild] offer
+// a producer three scoped operations.
 // Prefix retrieves a heading declared for this host before the producer
 // runs. Supply its text and resolved style to content.PrepareWithPrefixes.
 // Sequence groups blocks and preserves any keeps. Keep requires all lines
 // of its paragraphs to fit together. Include a prepared heading first and
-// keep it with at least the first authored paragraph. The binding preserves
-// the original paragraph identities. Install the binding in
-// pagelayout.PaginationConfig.Interiors. The producer execution and layout
+// keep it with at least the first authored paragraph.
+//
+// For a top-level host, install the binding from [Execution.ProduceInterior]
+// in pagelayout.PaginationConfig.Interiors. The producer execution and layout
 // service can close before search. Keep the document session open for fitting.
 //
+// For a direct child of a top-level host, [Execution.ProduceSequenceChild]
+// returns a reusable [Content] value. Extract the child and its paragraphs
+// with [Item.Content]. After production, close the execution and use the
+// document service to measure, lay out or fill the child independently.
+//
 // For an indivisible arrangement, pass the host's whole block items to
-// [NewContainer] and call [Container.BindInterior] on that same host.
+// [NewContainer]. A child with a prepared heading requires the whole
+// result of [Execution.ProduceSequenceChild] in its original slot.
+// Call [Container.BindInterior] on the host used for extraction.
 // Install the result in pagelayout.PaginationConfig.Interiors and supply
 // the matching [Execution] in Containers through the last page trial.
 // Use the callback's [LayoutServices] for the original children. Leave

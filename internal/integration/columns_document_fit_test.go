@@ -39,12 +39,21 @@ func (d columnsDocument) documentColumns(t *testing.T, factory columnsFactory, h
 		pairs = append(pairs, pair)
 		interiors = append(interiors, in)
 	}
-	program, err := content.NewFitterWithInteriors(d.run.prepared, d.run.session, d.run.doc.Residual().Root, interiors...)
+	p := columnsProgram{columnsDocument: d, pairs: pairs, interiors: interiors}
+	p = p.withFreshFitter(t)
+	d.checkCalls(t, "bind document columns", before)
+	return p
+}
+
+// Open a fresh parent program with the same child declarations and session.
+func (p columnsProgram) withFreshFitter(t *testing.T) columnsProgram {
+	t.Helper()
+	main, err := content.NewFitterWithInteriors(p.run.prepared, p.run.session, p.run.doc.Residual().Root, p.interiors...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.checkCalls(t, "bind document columns", before)
-	return columnsProgram{d, pairs, interiors, program}
+	p.main = main
+	return p
 }
 
 // The document fitter already owns access to the borrowed preparation.
@@ -67,6 +76,10 @@ func openDocumentColumns(t *testing.T, pairs ...arrangement) *compose.Execution 
 	return e
 }
 
+func (p columnsProgram) measure(ctx context.Context, e *compose.Execution, width float32) (layout.IntrinsicWidths, error) {
+	return p.main.MeasureIntrinsic(ctx, p.run.prepared, p.run.session, content.IntrinsicRequest{Width: width, Containers: e}, p.fitter)
+}
+
 func (p columnsProgram) fit(ctx context.Context, e *compose.Execution, q content.FitRequest) ([]content.FitAlternative, error) {
 	q.Containers = e
 	return content.Fit(ctx, p.run.prepared, p.run.session, p.main, q, p.fitter)
@@ -81,7 +94,7 @@ func (p columnsProgram) complete(t *testing.T, e *compose.Execution, width float
 	return all[0].Fragment()
 }
 
-func (f columnsFixture) selectedColumns(t *testing.T, frag *content.FitFragment) compose.Box {
+func (f columnHost) selectedColumns(t *testing.T, frag *content.FitFragment) compose.Box {
 	t.Helper()
 	if len(frag.Paragraphs()) != 0 {
 		t.Fatal("expected only arranged content in this fragment")
@@ -89,7 +102,7 @@ func (f columnsFixture) selectedColumns(t *testing.T, frag *content.FitFragment)
 	return f.selectedColumnInterior(t, frag)
 }
 
-func (f columnsFixture) selectedColumnInterior(t *testing.T, frag *content.FitFragment) compose.Box {
+func (f columnHost) selectedColumnInterior(t *testing.T, frag *content.FitFragment) compose.Box {
 	t.Helper()
 	src, _ := f.host.block.Info()
 	host, ok := frag.Selected(src.Root)
@@ -147,8 +160,7 @@ func TestColumnsDocumentFit(t *testing.T) {
 				checkDocument(p.complete(t, layoutOnly, width))
 				before.fits += 2
 				f.checkCalls(t, "without prior measurement", before)
-				w, err := p.main.MeasureIntrinsic(t.Context(), f.run.prepared, f.run.session,
-					content.IntrinsicRequest{Width: width, Containers: measured}, f.fitter)
+				w, err := p.measure(t.Context(), measured, width)
 				if err != nil || w != expected {
 					t.Fatalf("at %g px: got %+v, want %+v: %v", width, w, expected, err)
 				}

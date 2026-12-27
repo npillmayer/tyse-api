@@ -11,7 +11,7 @@ import (
 	"github.com/npillmayer/tyse-api/compose"
 )
 
-// Only an interior producer should receive these additional operations.
+// Only a sequence producer should receive these additional operations.
 type sequenceBuilder interface {
 	compose.PreparationServices
 	Prefix() (compose.Content, error)
@@ -87,7 +87,7 @@ func checkSequenceFailure(t *testing.T, e *compose.Execution, host compose.Conte
 	checkSequenceError(t, host, p, out, err, want)
 }
 
-func checkSequenceError(t *testing.T, host compose.Content, p compose.Producer, out content.PreparedInterior, err, want error) {
+func checkSequenceError(t *testing.T, host compose.Content, p compose.Producer, out interface{ Valid() bool }, err, want error) {
 	t.Helper()
 	var extension *layout.ExtensionError
 	var location *compose.Error
@@ -95,7 +95,7 @@ func checkSequenceError(t *testing.T, host compose.Content, p compose.Producer, 
 	if out.Valid() || !errors.Is(err, want) ||
 		!errors.As(err, &extension) || extension.Capability != p.Capability() ||
 		!errors.As(err, &location) || location.Root != info.Root {
-		t.Fatalf("expected no binding and a located %v, got valid=%v, err=%v", want, out.Valid(), err)
+		t.Fatalf("expected no result and a located %v, got valid=%v, err=%v", want, out.Valid(), err)
 	}
 }
 

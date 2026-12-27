@@ -17,20 +17,39 @@ type sequenceScope struct {
 	prefix Content
 }
 
-func (i *invocation) produceInterior(host Content, b ProducerBinding) (content.PreparedInterior, error) {
-	if err := checkInteriorInputs(host, i.inputs); err != nil {
-		return content.PreparedInterior{}, err
+// Only an extraction identifies the enclosing panel. Rebuilding the same
+// source box with NewContent grants no access to its original slot.
+func (child Content) sequenceParent() (content.PreparedInput, error) {
+	scope := child.data.scope
+	if scope == nil || scope.parent == nil {
+		return content.PreparedInput{}, ErrUnadmittedContent
 	}
-	if _, err := i.run.service(host); err != nil {
-		return content.PreparedInterior{}, err
+	parent := Content{scope.parent}
+	if parent.Empty() || !parent.data.root.Valid() || parent.data.checked != nil ||
+		parent.data.service != nil || parent.data.continuation.Valid() ||
+		parent.data.prepared.ID() != child.data.prepared.ID() {
+		return content.PreparedInput{}, ErrUnadmittedContent
 	}
+	return parent.preparedInput()
+}
+
+// Keep the verified handles for item inspection and pass their native
+// equivalents to either sequence constructor.
+type sequenceDeclaration struct {
+	root    content.PreparedInput
+	leaves  []content.PreparedInput
+	logical []Content
+	keeps   []layout.ParagraphKeep
+}
+
+func (i *invocation) produceSequence(host Content, b ProducerBinding) (sequenceDeclaration, error) {
 	scope := &sequenceScope{i: i, id: &sequenceIdentity{}}
 	// Issue a new handle even when the same producer runs again on this
 	// host. The prefix has no extraction ordinal among the authored inputs.
 	if h, ok := host.data.prepared.Prefix(host.data.root); ok {
 		prefix, err := NewContent(&host.data.prepared, h.Root())
 		if err != nil {
-			return content.PreparedInterior{}, err
+			return sequenceDeclaration{}, err
 		}
 		scope.prefix = prefix
 		// A saved service must release the preparation along with i.inputs.
@@ -38,9 +57,20 @@ func (i *invocation) produceInterior(host Content, b ProducerBinding) (content.P
 	}
 	out, err := i.callProducer(b, scope)
 	if err != nil {
-		return content.PreparedInterior{}, err
+		return sequenceDeclaration{}, err
 	}
-	return scope.bind(host, out)
+	if err := scope.checkResult(out); err != nil {
+		return sequenceDeclaration{}, err
+	}
+	root, err := host.preparedInput()
+	if err != nil {
+		return sequenceDeclaration{}, err
+	}
+	leaves, err := preparedInputs(out.data.logical)
+	if err != nil {
+		return sequenceDeclaration{}, err
+	}
+	return sequenceDeclaration{root, leaves, out.data.logical, out.data.keeps}, nil
 }
 
 func (s *sequenceScope) leafCount() int {
@@ -140,40 +170,32 @@ func (s *sequenceScope) build(parts []Content, keepTogether bool) (Content, erro
 	}}, nil
 }
 
-func (s *sequenceScope) bind(host, out Content) (content.PreparedInterior, error) {
+func (s *sequenceScope) checkResult(out Content) error {
 	if !out.Valid() || out.data.sequence != s.id {
 		if s.issued(out) {
-			return content.PreparedInterior{}, fmt.Errorf("%w: expected a sequence", ErrInvalidExtensionOutput)
+			return fmt.Errorf("%w: expected a sequence", ErrInvalidExtensionOutput)
 		}
-		return content.PreparedInterior{}, ErrUnadmittedContent
+		return ErrUnadmittedContent
 	}
 	leaves := out.data.logical
 	if n := s.leafCount(); len(leaves) != n {
-		return content.PreparedInterior{}, fmt.Errorf("%w: sequence covers %d of %d blocks",
+		return fmt.Errorf("%w: sequence covers %d of %d blocks",
 			ErrInvalidExtensionOutput, len(leaves), n)
 	}
 	authored := leaves
 	if s.prefix.Valid() {
 		keeps := out.data.keeps
 		if leaves[0] != s.prefix || len(keeps) == 0 || keeps[0].Start != 0 || keeps[0].End < 2 {
-			return content.PreparedInterior{}, fmt.Errorf("%w: expected prefix kept with first child", ErrInvalidExtensionOutput)
+			return fmt.Errorf("%w: expected prefix kept with first child", ErrInvalidExtensionOutput)
 		}
 		authored = leaves[1:]
 	}
 	for j, leaf := range authored {
 		if leaf != s.i.inputs[j] {
-			return content.PreparedInterior{}, fmt.Errorf("%w: expected original child %d", ErrInvalidExtensionOutput, j)
+			return fmt.Errorf("%w: expected original child %d", ErrInvalidExtensionOutput, j)
 		}
 	}
-	root, err := host.preparedInput()
-	if err != nil {
-		return content.PreparedInterior{}, err
-	}
-	children, err := preparedInputs(leaves)
-	if err != nil {
-		return content.PreparedInterior{}, err
-	}
-	return content.BindSequenceWithKeeps(root, out.data.keeps, children...)
+	return nil
 }
 
 // Keep the input list fixed for the duration of this call, even when the

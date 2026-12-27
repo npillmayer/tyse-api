@@ -233,7 +233,7 @@ func (run authoredRun) seal(t *testing.T) {
 // Direct fits and selected pages must refer back to the same original text.
 func originalAuthoredSources(t *testing.T, run authoredRun, story authoredStory) authoredSources {
 	t.Helper()
-	out := authoredSources{groups: make(map[layout.BoxSourceRef]authoredPageGroup)}
+	var host layout.BoxSourceRef
 	children, err := run.prepared.Children(run.doc.Residual().Root, content.FitContinuation{})
 	if err != nil {
 		t.Fatal(err)
@@ -248,22 +248,29 @@ func originalAuthoredSources(t *testing.T, run authoredRun, story authoredStory)
 			t.Fatal("missing body child source")
 		}
 		if _, marked := authoredAttribute(src, "data-tyse"); marked {
-			if out.host.Valid() {
+			if host.Valid() {
 				t.Fatal("multiple marked body children")
 			}
-			out.host = child.Box.SourceIdentity()
+			host = child.Box.SourceIdentity()
 		}
 	}
-	groups := run.doc.Groups(run.doc.Residual().Tree)
-	if !out.host.Valid() || len(groups) != len(story.roles) {
+	return authoredHostSources(t, run, host, run.doc.Groups(run.doc.Residual().Tree), story.roles)
+}
+
+// Limit the source comparison to this occurrence when several hosts
+// in one document contain identical paragraphs.
+func authoredHostSources(t *testing.T, run authoredRun, host layout.BoxSourceRef, groups []content.GroupInfo, roles []string) authoredSources {
+	t.Helper()
+	if !host.Valid() || len(groups) != len(roles) {
 		t.Fatal("missing host or unexpected group count")
 	}
+	out := authoredSources{host: host, groups: make(map[layout.BoxSourceRef]authoredPageGroup)}
 	for i, g := range groups {
 		input, ok := run.prepared.Input(g.Group)
 		if !ok || input.Generated.Valid() {
-			t.Fatalf("expected a prepared authored group for %s", story.roles[i])
+			t.Fatalf("expected a prepared authored group for %s", roles[i])
 		}
-		out.groups[g.Group.SourceIdentity()] = authoredPageGroup{story.roles[i], input}
+		out.groups[g.Group.SourceIdentity()] = authoredPageGroup{roles[i], input}
 	}
 	return out
 }

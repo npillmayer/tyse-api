@@ -9,15 +9,16 @@ import (
 
 // Content is an immutable handle to prepared material still available. The zero
 // value is invalid. Copies do not advance when another copy is filled.
-// A sequence declared during [Execution.ProduceInterior] can carry paragraph
-// keeps. It remains inspectable after the call. Only its host supplies a root
-// for layout.
+// A producer's sequence declaration is inspectable but has no layout root.
+// [Execution.ProduceSequenceChild] returns a separate, executable value
+// rooted at the original child, with the sequence and its keeps attached.
 // Handle equality is not a semantic comparison of remaining material.
 type Content struct{ data *contentData }
 
 type contentData struct {
 	block    content.Block
-	sequence *sequenceIdentity
+	sequence *sequenceIdentity      // rootless group issued during a callback
+	checked  *content.PreparedInput // whole child with its checked sequence
 	logical  []Content              // custom block items or the flat leaves of a sequence
 	keeps    []layout.ParagraphKeep // ranges over the leaves of a sequence
 	producer layout.Capability
@@ -38,8 +39,9 @@ type contentScope struct {
 }
 
 // ContentInfo identifies the original prepared material. Different suffixes
-// have the same source information. A sequence reports its common preparation
-// with both Root and Block invalid. All fields are independent value handles.
+// have the same source information. A callback group reports its common
+// preparation with both Root and Block invalid. A checked child retains its
+// original Root. All fields are independent value handles.
 type ContentInfo struct {
 	Block       content.Block // valid only for explicitly admitted custom content
 	Root        content.Box
@@ -67,13 +69,19 @@ func NewContent(prepared *content.PreparedSnapshot, root content.Box) (Content, 
 // promise that its execution resources remain available.
 func (c Content) Valid() bool { return c.data != nil }
 
-// Preserve the actual checkpoint when crossing the native preparation boundary.
+// The original root alone identifies neither a checked sequence nor a
+// continuation. After a successful fill the checkpoint carries the program.
 func (c Content) preparedInput() (content.PreparedInput, error) {
 	d := c.data
+	if d.checked != nil {
+		return *d.checked, nil
+	}
 	return content.NewPreparedInput(&d.prepared, d.root, d.continuation)
 }
 
 // Info returns original source information, including after execution closes.
+// A child, its checked sequence and a remainder can all have the same
+// Root. Keep the Content itself for layout, binding or resumption.
 func (c Content) Info() (ContentInfo, bool) {
 	if !c.Valid() {
 		return ContentInfo{}, false

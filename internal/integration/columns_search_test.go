@@ -123,18 +123,23 @@ func (r columnRun) search(t *testing.T, input pagelayout.State, ids ...string) p
 		r.checkPage(t, state, ids[i], c)
 		state = c.Successor()
 	}
-	if state != seq.FinalState() || state != result.State() || !state.DocumentComplete() || len(state.Info().Heads) != 0 {
+	if state != seq.FinalState() || state != result.State() || !state.DocumentComplete() || state.Bank().Len() != 0 || len(state.Info().Heads) != 0 {
 		t.Fatal("selected sequence did not exhaust the document")
 	}
 	return report
 }
 
-func (f columnsFixture) checkBeforeColumns(t *testing.T, s pagelayout.State) {
+func (f columnHost) checkBeforeColumns(t *testing.T, s pagelayout.State) {
+	t.Helper()
+	f.checkPendingColumns(t, s, 2)
+}
+
+func (f columnHost) checkPendingColumns(t *testing.T, s pagelayout.State, page uint64) {
 	t.Helper()
 	info := s.Info()
 	root := f.run.doc.Residual().Root
 	head, ok := s.Bank().First("main")
-	if !ok || head != root || info.Preparation != f.run.prepared.ID() || info.NextPage != 2 || s.DocumentComplete() ||
+	if !ok || head != root || info.Preparation != f.run.prepared.ID() || info.NextPage != page || s.DocumentComplete() ||
 		len(info.Heads) != 1 || info.Heads[0].Channel != "main" || info.Heads[0].Box != root || !info.Heads[0].HasContinuation {
 		t.Fatal("expected the original main register with a checkpoint before the pending host", info)
 	}
@@ -147,7 +152,7 @@ func (f columnsFixture) checkBeforeColumns(t *testing.T, s pagelayout.State) {
 
 // Inspect the selected main children and ordinary paragraphs independently
 // of the child paragraphs inside C. This also catches a second copy of L/R.
-func (f columnsFixture) storyPage(t *testing.T, c *pagelayout.Candidate, want string) compose.Box {
+func (f columnHost) storyPage(t *testing.T, c *pagelayout.Candidate, want string) compose.Box {
 	t.Helper()
 	frame := c.Page().Frames()[0]
 	parts := frame.Fragments()
@@ -276,7 +281,7 @@ func TestColumnsDocumentSearch(t *testing.T) {
 	f.checkPreparation(t, surroundingColumnsStory().text)
 }
 
-func (f columnsFixture) chainedRow(t *testing.T, c *pagelayout.Candidate) compose.Box {
+func (f columnHost) chainedRow(t *testing.T, c *pagelayout.Candidate) compose.Box {
 	t.Helper()
 	frames := c.Page().Frames()
 	if !c.Successor().DocumentComplete() || len(frames) != 2 || len(frames[0].Fragments()) != 0 ||

@@ -49,14 +49,20 @@ func openColumnsDocument(t *testing.T, run authoredRun, seen authoredObservation
 	return d
 }
 
+// A selected row has the same outer host and page transitions regardless
+// of how many paragraphs the two child blocks contain.
+type columnHost struct {
+	columnsDocument
+	host    authoredHost
+	sources authoredSources
+}
+
 // Extract the two divs once. All widths, including the ordinary host
 // controls, use these same handles and the same document preparation.
 type columnsFixture struct {
-	columnsDocument
-	host    authoredHost
-	args    []compose.Content
-	groups  []content.GroupInfo // this host's two original paragraphs, in order
-	sources authoredSources
+	columnHost
+	args   []compose.Content
+	groups []content.GroupInfo // this host's two original paragraphs, in order
 }
 
 func (d columnsDocument) checkPreparation(t *testing.T, texts []string) []content.GroupInfo {
@@ -112,7 +118,7 @@ func prepareColumnsStory(t *testing.T, story authoredStory) columnsFixture {
 	for i, arg := range args {
 		checkArgumentParagraph(t, run, arg, story.element, groups[left+i], story.text[left+i])
 	}
-	f := columnsFixture{doc, host, args, groups[left : left+2], sources}
+	f := columnsFixture{columnHost{doc, host, sources}, args, groups[left : left+2]}
 	f.checkCalls(t, "inspection", columnCalls{preflights: 1, preparations: len(groups), typography: before})
 	return f
 }
@@ -153,13 +159,6 @@ type columnParagraph struct {
 
 func (s authoredSources) readColumnLayout(t *testing.T, box layout.Box, offer float32) columnLayout {
 	t.Helper()
-	info, ok := box.Info()
-	fragment, err := content.BoxFragment(box)
-	if !ok || err != nil || fragment == nil {
-		t.Fatalf("expected a finished HTML block: %v", err)
-	}
-	out := columnLayout{root: fragment.Root().SourceIdentity(), width: info.Width, height: info.Height}
-	ends := make(map[layout.BoxSourceRef]layout.ParagraphPosition)
 	// The zero-edge CSS rectangles fill the offer even when a long word
 	// makes the finished native allocation wider.
 	d := paint.Decorations{Box: func(c content.FitContainer, r layout.Rect) error {
@@ -168,6 +167,18 @@ func (s authoredSources) readColumnLayout(t *testing.T, box layout.Box, offer fl
 		}
 		return nil
 	}}
+	return s.readColumnBlock(t, box, d)
+}
+
+func (s authoredSources) readColumnBlock(t *testing.T, box layout.Box, d paint.Decorations) columnLayout {
+	t.Helper()
+	info, ok := box.Info()
+	fragment, err := content.BoxFragment(box)
+	if !ok || err != nil || fragment == nil {
+		t.Fatalf("expected a finished HTML block: %v", err)
+	}
+	out := columnLayout{root: fragment.Root().SourceIdentity(), width: info.Width, height: info.Height}
+	ends := make(map[layout.BoxSourceRef]layout.ParagraphPosition)
 	err = paint.WalkBox(t.Context(), box, 0, 0, d, func(p paint.Paragraph, _ func(content.Box) error) error {
 		part, group := s.readParagraph(t, p, ends)
 		if !part.complete || part.from != 0 || part.lines != len(group.Paragraph.Lines()) {
@@ -185,16 +196,22 @@ func (s authoredSources) readColumnLayout(t *testing.T, box layout.Box, offer fl
 	return out
 }
 
-func (f columnsFixture) layout(t *testing.T, input compose.Content, width float32, paragraphs int) columnLayout {
+func (d columnsDocument) wholeBox(t *testing.T, input compose.Content, width float32) compose.Box {
 	t.Helper()
-	want := f.counts()
-	sel, err := f.service.Layout(t.Context(), input, compose.LayoutRequest{Width: width})
+	sel, err := d.service.Layout(t.Context(), input, compose.LayoutRequest{Width: width})
 	if err != nil || !sel.Progress() || !sel.Rest().Empty() {
 		t.Fatalf("incomplete layout at %g px: %v", width, err)
 	}
+	return sel.Box()
+}
+
+func (f columnsFixture) layout(t *testing.T, input compose.Content, width float32, paragraphs int) columnLayout {
+	t.Helper()
+	want := f.counts()
+	box := f.wholeBox(t, input, width)
 	want.fits += paragraphs
 	f.checkCalls(t, "complete layout", want)
-	got := f.sources.readColumnLayout(t, sel.Box(), width)
+	got := f.sources.readColumnLayout(t, box, width)
 	f.checkCalls(t, "frozen box inspection", want)
 	info, ok := input.Info()
 	if !ok || got.root != info.Root.SourceIdentity() {

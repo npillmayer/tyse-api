@@ -23,6 +23,8 @@ import "github.com/npillmayer/tyse-api/compose"
 | New paragraphs for an empty host | [`ResolveStructure`](#let-a-warning-span-frames) | The paginator chooses among prefixes that respect your keeps. |
 | A marked section with its own paragraphs | [`Execution.ProduceInterior`](#return-the-authored-paragraphs) | The fitter excludes breaks inside keeps. The paginator chooses among the remaining alternatives. |
 | A title and an authored body | [`PrepareWithPrefixes` and `ProduceInterior`](#keep-a-prepared-heading-with-the-first-paragraph) | The heading moves with the first paragraph. Later paragraphs can split. |
+| An authored child you want to fit independently with its heading and keeps | [`Execution.ProduceSequenceChild`](#fill-a-warning-inside-a-panel) | You can request the complete child or fill successive rectangles. |
+| A warning and a sibling in a two-column panel | [`ProduceSequenceChild` followed by `BindInterior`](#use-the-whole-warning-in-a-column) | The formatter places both complete children in one row. |
 | A queue and rectangles you control | [`flow.BlockFlow`](../flow/README.md) | You try and accept a prefix independently of document pagination. |
 
 ## Host setup
@@ -392,6 +394,7 @@ Choose the operation by what the HTML already contains.
 | An authored sequence with possible breaks, keeps or a prepared heading | [`Execution.ProduceInterior`](#return-the-authored-paragraphs) after preparation | The document session. The producer has finished. |
 | An empty element that displays independently generated paragraphs as one unit | [`Container.DocumentBlock`](#reflow-a-warning-in-a-document) in `ResolveContainer` during loading | The document session, formatter execution and separate text service. |
 | An authored block whose children move together in a row or stack | [`Container.BindInterior`](interior.go) after preparation | The document session and formatter execution. The parent fitter provides child access. |
+| An authored child with a heading or keeps inside that row | [`Execution.ProduceSequenceChild`](#use-the-whole-warning-in-a-column) before binding the parent | The same session and formatter execution. The producer has finished. |
 
 **Keep the original host.** Record marked elements in `ResolveBox` and
 return a zero box, `false` and `nil` to leave the HTML intact. Plan and
@@ -550,8 +553,9 @@ callback := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content
 })
 ```
 
-Only `ProduceInterior` offers these methods. Each call charges one unit
-of work. The producer groups blocks before it knows the frame size.
+Both `ProduceInterior` and `ProduceSequenceChild` offer these methods.
+Each call charges one unit of work. The producer groups blocks before
+it knows the frame size.
 Each paragraph still wraps at the receiving width. In the following
 shorthand, P1, P2 and P3 stand for the three issued blocks.
 
@@ -662,6 +666,136 @@ Page 1 contains only the paragraph before the warning. Page 2 starts
 with the heading and ends at byte 88 of the second body paragraph.
 The [reference comparison](../doc/B1.4-PLAN.md#three-frames-with-real-fonts)
 shows the exact lines that follow at each width.
+
+## Fill a warning inside a panel
+
+Suppose the warning section is a direct child of a top-level panel.
+Use [`Execution.ProduceSequenceChild`](execution.go) to get a reusable
+`Content` value for the section. The [same admonition producer](../internal/integration/admonition_sequence_test.go)
+can declare the heading and keep before it knows the available space.
+
+1. When preparing the heading, set `content.ParagraphPrefix.Parent` to
+   the panel's source and `Host` to the section's source.
+2. Extract `section` from the whole panel with `Item.Content()`. Use
+   that exact `section` to [extract the producer's three arguments](#return-the-authored-paragraphs).
+   Rebuilding the section with `NewContent` loses its parent and slot.
+3. Register the producer and the document service as above. Close the
+   producer execution after the call. Keep the service and its session
+   open for fitting.
+
+```go
+warning, err := execution.ProduceSequenceChild(ctx, section, producer)
+if err := errors.Join(err, execution.Close()); err != nil { return err }
+first, err := service.Fill(ctx, warning, compose.FillRequest{
+    Width: 412, Height: 170, Policy: compose.MostProgress,
+})
+if err != nil { return err }
+if !first.Progress() || first.Rest().Empty() { return errors.New("expected a partial warning") }
+last, err := service.Fill(ctx, first.Rest(), compose.FillRequest{
+    Width: 272, Height: 260, Policy: compose.MostProgress,
+})
+if err != nil { return err }
+if !last.Rest().Empty() { return errors.New("expected the rest to fit") }
+top, _ := first.Box().Info()
+bottom, _ := last.Box().Info()
+fmt.Println(top.Height, bottom.Height) // 163.484375 163.484375
+```
+
+`section.Items()` still lists the three authored blocks. `warning.Items()`
+starts with the prepared heading and returns all four blocks in order.
+Extracting a whole item returns its original handle. The [checked child](sequence_child_test.go)
+keeps the section's root and records the producer in `warning.Producer()`.
+The callback's intermediate groups remain inspectable and have no layout root.
+
+In the [Gentium example](../internal/integration/columns_warning_standalone_test.go),
+the first fill ends at byte 88 of the second paragraph. The remainder
+starts with that continued paragraph at ordinal 2, followed by the last
+paragraph at ordinal 3. Use the same service for this remainder and any
+items extracted from it. You can try another width from the same
+checkpoint or start again with the whole `warning`. Neither operation
+calls the producer again.
+
+### Use the whole warning in a column
+
+Run the [combined example](../internal/integration/columns_warning_example_test.go)
+from `tyse-api` with the [Gentium Plus fixtures](#keep-a-prepared-heading-with-the-first-paragraph).
+The [source](../doc/B1.7-PLAN.md#one-explicit-pair-of-calls) puts the
+warning section and a second block side by side, with paragraphs A and B
+before and after the panel.
+
+```sh
+go test ./internal/integration -run '^TestColumnsWarningExample$' -count=1 -v
+```
+
+**Produce the inner warning first.** The application [checks both markers](../internal/integration/columns_warning_test.go)
+and [prepares the heading](../internal/integration/columns_warning_prefix_test.go)
+once. Extract `section` and `right` from the same panel, `outer`.
+Use the [producer above](#fill-a-warning-inside-a-panel) on `section`.
+After closing its execution you may skip the independent fills and
+close the layout service. Keep the document session open.
+
+**Pass the whole result to the formatter.** These values can refer to
+the same section while serving different purposes.
+
+| Value | Available material | Use |
+| --- | --- | --- |
+| `section` | Three authored paragraphs | Extract the producer inputs. A prepared heading makes the raw section invalid for this slot. |
+| `warning` | Heading and all three paragraphs, with the opening keep | Pass this value in the original slot, even after independent fills. |
+| `first.Rest()` after the partial fill | The rest of P2 and all of P3 | Resume with the same service. A document binding requires the entire child. |
+
+Use the [existing formatter](../internal/integration/columns_formatter_test.go)
+and a fresh container for this occurrence. Here `cfg` is the
+[pagination configuration](#arrange-authored-blocks-during-page-search)
+for the prepared document.
+
+```go
+columns, err := compose.NewContainer("columns", warning, right)
+if err != nil { return err }
+interior, err := columns.BindInterior(outer)
+if err != nil { return err }
+formatting, err := compose.NewExecution(compose.ExecutionConfig{
+    Formatters: []compose.FormatterBinding{
+        {Container: columns, Callback: TwoColumns{Gap: 12}},
+    },
+})
+if err != nil { return err }
+defer formatting.Close()
+cfg.Interiors = []content.PreparedInterior{interior}
+cfg.Containers = formatting
+```
+
+**Paginate with one binding for the panel.** Keep `formatting` open through
+the last `Paginate` call. The [native fitter](../../pagelayout/content/README.md#arrange-the-original-child-blocks)
+holds the session and supplies access to both children during each call.
+Registering the document service here would reenter that session.
+
+| Page | Frame (px) | Width per child | Row height | Selected content |
+| --- | --- | ---: | ---: | --- |
+| 1 | 836 × 297 | 412 px | 268.375 px | A alone. A and the row need 297.671875 px. |
+| 2 | 556 × 386 | 272 px | 356.265625 px | The whole row followed by B, occupying 385.5625 px. |
+
+The [width trials](../internal/integration/columns_warning_fit_test.go)
+give the formatter two items each time. The warning uses 34 px for
+its own edges, leaving 378 px for text on the first trial and 238 px
+on the second. The formatter needs no knowledge of the heading or keep.
+
+The [pagination example](../internal/integration/columns_warning_pages_test.go)
+shows why the distinction matters. In a 412 × 170 px rectangle the
+standalone warning can split inside its second paragraph. In an
+836 × 170 px frame the panel gives the warning the same 412 px width,
+but the row must fit as a whole. The paginator leaves the panel pending
+and can retry both children at a new width. Only the selected row
+[activates notes](../../pagelayout/page_arrangement_anchors_test.go)
+linked from either child.
+
+For delivery, `paint.WalkPage` enters the selected row once at the
+panel's content origin. To draw the row separately, pass the panel's
+`SelectedBox.Interior()` to [`WalkBox`](../../pagelayout/paint/typography/README.md#finished-box-assemblies).
+Supply the desired origin in CSS pixels. In the [decorated example](../internal/integration/columns_warning_delivery_test.go)
+the frame starts at (13, 23). The panel's border and padding put the
+row at (19, 29), and the warning's own edges put its text at (36, 46).
+Both walks can run after the execution and session close while the
+borrowed fonts remain available.
 
 ## Measure whole or remaining content
 
@@ -1193,8 +1327,10 @@ The original parent still contains `B`'s suffix and `C`; neither extraction nor
 individual filling advances it. Recursive block extraction works through
 `child.Items()` and through items of a child's remainder.
 
-Keep the exact remainder for the next receiver. A second extraction of
-the same child starts an independent trial.
+Keep the exact remainder for the next receiver. Extracting a child of an
+ordinary block again starts an independent trial. A whole [produced
+sequence](#fill-a-warning-inside-a-panel) returns the same issued handles
+on each inspection.
 
 Geometry is relative to the child's own receiver. Its source styling remains
 unchanged, used widths resolve at the new allocation, and ancestor decoration is

@@ -9,9 +9,13 @@ import (
 
 // BindInterior assigns c to an authored host in the prepared document.
 // Construct c from all direct blocks extracted through [Item.Content] from
-// this exact host, in order. Supply the returned binding to
-// [content.NewFitterWithInteriors] and register c on the [Execution] passed
-// to the fitter. The original host retains its CSS edges and source identity.
+// this exact host, in order. A slot may use the whole result of
+// [Execution.ProduceSequenceChild] for that child. Use the result whenever
+// the child has a prepared heading. A remainder cannot fill the slot.
+//
+// Supply the host binding to [content.NewFitterWithInteriors] and register
+// the same c on the [Execution] passed to the fitter. The original host
+// retains its CSS edges and source identity.
 //
 // Binding needs no live service and invokes no formatter. The supported
 // block shapes are those of [content.BindArrangement]. During a request the
@@ -41,8 +45,9 @@ func (c Container) BindInterior(host Content) (content.PreparedInterior, error) 
 	return in, nil
 }
 
-// Binding and dispatch must agree on which extracted handles can be
-// presented to the native fitter, even for independently built bindings.
+// Binding and dispatch share both the extraction check and conversion.
+// Use Content.preparedInput through preparedInputs to preserve the exact
+// sequence identity, even for two productions of the same source child.
 func arrangementInputs(host Content, inputs []Content) ([]content.PreparedInput, error) {
 	if err := checkInteriorInputs(host, inputs); err != nil {
 		return nil, err
@@ -53,7 +58,7 @@ func arrangementInputs(host Content, inputs []Content) ([]content.PreparedInput,
 // Check the extraction against the whole host before exposing any inputs.
 // The engine checks the supported source and subtree shapes at binding.
 func checkInteriorInputs(host Content, inputs []Content) error {
-	if !host.Valid() || host.Empty() || !host.data.root.Valid() || host.data.service != nil ||
+	if !host.Valid() || host.Empty() || !host.data.root.Valid() || host.data.checked != nil || host.data.service != nil ||
 		host.data.continuation.Valid() || host.data.prepared.Document() == nil {
 		return ErrInvalidContent
 	}

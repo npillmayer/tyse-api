@@ -155,6 +155,11 @@ func (st *layoutServiceState) freezeSelection(ctx context.Context, input Content
 		return Selection{}, content.ErrPreparationProtocol
 	}
 	rest := *input.data
+	// The exact checkpoint carries the sequence program from here on.
+	// Project remaining items from it, even for an untouched later child.
+	if rest.checked != nil {
+		rest.checked, rest.logical = nil, nil
+	}
 	rest.service, rest.empty, rest.continuation = st.id, choice.Complete(), content.FitContinuation{}
 	if !rest.empty {
 		rest.continuation = choice.Continuation()

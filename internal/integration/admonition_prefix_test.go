@@ -111,13 +111,16 @@ func checkAdmonitionHeading(t *testing.T, p *content.PreparedSnapshot, host auth
 	groups := p.Groups()
 	info, _ := host.block.Info()
 	h, ok := p.Prefix(info.Root)
-	if !ok || len(groups) != 6 || h.Root() != groups[5].Owner || h.Prepared().ID() != info.Preparation || h.Continuation().Valid() {
+	if !ok || len(groups) == 0 || h.Root() != groups[len(groups)-1].Owner || h.Prepared().ID() != info.Preparation || h.Continuation().Valid() {
 		t.Fatal("expected a whole heading in the body preparation")
 	}
-	g, ok := p.Input(groups[5].Group)
-	if !ok || g.Source != host.src.Source || g.Generated.Name != "admonition.title" ||
-		g.Generated.Template != info.Root.SourceIdentity() || g.Text != "Warning" ||
-		g.TextStyle.Weight != 700 || g.TextStyle.Foreground != (color.NRGBA{0x62, 0x35, 0x08, 0xff}) {
+	style := host.src.TextStyle
+	style.Weight = 700
+	title, present := authoredAttribute(host.src, "data-title")
+	g, ok := p.Input(groups[len(groups)-1].Group)
+	if !present || title == "" || !ok || g.Source != host.src.Source || g.Generated.Name != "admonition.title" ||
+		g.Generated.Template != info.Root.SourceIdentity() || g.Text != title ||
+		g.TextStyle != style || g.TextStyle.Foreground != (color.NRGBA{0x62, 0x35, 0x08, 0xff}) {
 		t.Fatal("heading lost its title, host or style", g)
 	}
 	id := g.Group.SourceIdentity()
@@ -127,15 +130,15 @@ func checkAdmonitionHeading(t *testing.T, p *content.PreparedSnapshot, host auth
 	var end uint64
 	for _, span := range g.TextSources {
 		raw, ok := p.GeneratedText(span.Box)
-		if !ok || raw != "Warning" || span.Source != (content.SourceRef{}) || span.Box.SourceIdentity().Scope() != id.Scope() ||
+		if !ok || raw != title || span.Source != (content.SourceRef{}) || span.Box.SourceIdentity().Scope() != id.Scope() ||
 			span.Start != end || span.End <= span.Start || span.Range.Start != span.Start || span.Range.End != span.End ||
 			span.Style.Weight != 700 || span.Style.Foreground != g.TextStyle.Foreground {
 			t.Fatalf("unexpected heading source at byte %d: %+v", end, span)
 		}
 		end = span.End
 	}
-	if end != 7 {
-		t.Fatalf("expected title coverage [0,7), got [0,%d)", end)
+	if end != uint64(len(title)) {
+		t.Fatalf("expected title coverage [0,%d), got [0,%d)", len(title), end)
 	}
 	return g
 }

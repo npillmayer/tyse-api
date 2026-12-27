@@ -47,22 +47,29 @@ func newAuthoredProduction(run authoredRun, seen authoredObservation) (authoredP
 		if err != nil {
 			return authoredProduction{}, err
 		}
-		name, ok := authoredAttribute(host.src, "data-tyse")
-		title, hasTitle := authoredAttribute(host.src, "data-title")
-		if !ok || name != "admonition" || !hasTitle {
-			return authoredProduction{}, fmt.Errorf("%s: expected a marked warning with a title", host.src.Source.Path)
-		}
 		args, err := host.arguments()
 		if err != nil {
 			return authoredProduction{}, err
 		}
-		p, err := compose.NewProducer(name, args, map[string]string{"title": title})
+		occurrences[i], err = newAuthoredProducer(host, args)
 		if err != nil {
 			return authoredProduction{}, err
 		}
-		occurrences[i] = authoredProducer{host: host, args: args, producer: p}
 	}
 	return authoredProduction{run, occurrences}, nil
+}
+
+func newAuthoredProducer(host authoredHost, args []compose.Content) (authoredProducer, error) {
+	name, ok := authoredAttribute(host.src, "data-tyse")
+	title, hasTitle := authoredAttribute(host.src, "data-title")
+	if !ok || name != "admonition" || !hasTitle {
+		return authoredProducer{}, fmt.Errorf("%s: expected a marked warning with a title", host.src.Source.Path)
+	}
+	p, err := compose.NewProducer(name, args, map[string]string{"title": title})
+	if err != nil {
+		return authoredProducer{}, err
+	}
+	return authoredProducer{host: host, args: args, producer: p}, nil
 }
 
 func warningProduction(t *testing.T, story authoredStory) authoredProduction {

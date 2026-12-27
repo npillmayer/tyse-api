@@ -226,22 +226,82 @@ func TestArrangementExecutionMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := arrangementTrial{fixture: f, container: c, fitter: fitter}
+	x.rejectMismatch(t)
+}
+
+func (x arrangementTrial) rejectMismatch(t *testing.T) {
+	t.Helper()
 	e := x.execution(t, hookFormatter{
 		measure: func(compose.MeasureRequest) (layout.IntrinsicWidths, error) {
-			t.Fatal("foreign host reached measurement")
+			t.Fatal("mismatched inputs reached measurement")
 			return layout.IntrinsicWidths{}, nil
 		},
 		compose: func(compose.ComposeRequest) (compose.Box, error) {
-			t.Fatal("foreign host reached layout")
+			t.Fatal("mismatched inputs reached layout")
 			return compose.Box{}, nil
 		},
 	}, compose.ExecutionConfig{})
-	w, err := fitter.MeasureIntrinsic(t.Context(), f.prepared, f.session, content.IntrinsicRequest{Width: 60, Containers: e}, f.backend)
+	w, err := x.fitter.MeasureIntrinsic(t.Context(), x.prepared, x.session, content.IntrinsicRequest{Width: 60, Containers: e}, x.backend)
 	if w != (layout.IntrinsicWidths{}) || !errors.Is(err, content.ErrInvalidPreparation) {
 		t.Fatal(w, err)
 	}
 	if err := x.fit(t, e); !errors.Is(err, content.ErrInvalidPreparation) {
 		t.Fatal(err)
+	}
+}
+
+// Two productions of the same section share the source, slot, preparation
+// and producer capability. Only the exact checked sequence can match.
+func TestArrangementSequenceIdentity(t *testing.T) {
+	x := newSequenceChildTrial(t)
+	production, producer := x.execution(t, 4, childOpening)
+	produce := func() compose.Content {
+		t.Helper()
+		w, err := production.ProduceSequenceChild(t.Context(), x.child, producer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	warning, other := produce(), produce()
+	if err := production.Close(); err != nil {
+		t.Fatal(err)
+	}
+	left := childContent(t, x.panel, 0)
+	c := arrangementContainer(t, left, warning)
+	native := func(v compose.Content) content.PreparedInput {
+		t.Helper()
+		in, err := exportPreparedInput(t, x.service, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+	open := func(in content.PreparedInterior, err error) arrangementTrial {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := content.NewFitterWithInteriors(x.prepared, x.session, x.doc.Residual().Root, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return arrangementTrial{fixture: x.fixture, container: c, fitter: f}
+	}
+	panel, first := native(x.panel), native(left)
+	wrong := open(content.BindArrangement(panel, c.Capability(), first, native(other)))
+	wrong.rejectMismatch(t)
+	if x.backend.calls != 0 {
+		t.Fatal("mismatched dispatch reached the fitting backend")
+	}
+
+	bound := open(c.BindInterior(x.panel))
+	exported := open(content.BindArrangement(panel, c.Capability(), first, native(warning)))
+	e := bound.execution(t, compose.FormatterFunc(twoColumns), compose.ExecutionConfig{})
+	for _, trial := range []arrangementTrial{bound, exported} {
+		if err := trial.fit(t, e); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

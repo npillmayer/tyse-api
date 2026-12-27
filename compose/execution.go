@@ -138,7 +138,9 @@ func (e *Execution) Produce(ctx context.Context, p Producer) (Content, error) {
 	return out, nil
 }
 
-// ProduceInterior calls p once to bind the interior of a whole document block.
+// ProduceInterior calls p once to bind a whole authored block directly
+// under the residual root. For a block inside an arrangement host, use
+// [Execution.ProduceSequenceChild].
 // Supply the host and a producer with all its direct block inputs extracted
 // through [Item.Content] in order. The execution borrows their layout service.
 //
@@ -167,20 +169,87 @@ func (e *Execution) Produce(ctx context.Context, p Producer) (Content, error) {
 // interior and preserves the cause and host in the error chain.
 func (e *Execution) ProduceInterior(ctx context.Context, host Content, p Producer) (content.PreparedInterior, error) {
 	var out content.PreparedInterior
+	err := e.withSequenceProducer(ctx, host, p, func(i *invocation, b ProducerBinding) error {
+		seq, err := i.produceSequence(host, b)
+		if err != nil {
+			return err
+		}
+		out, err = content.BindSequenceWithKeeps(seq.root, seq.keeps, seq.leaves...)
+		return err
+	})
+	if err != nil {
+		return content.PreparedInterior{}, err
+	}
+	return out, nil
+}
+
+// ProduceSequenceChild calls p once for an authored block extracted with
+// [Item.Content] from a whole top-level panel. Supply the exact child used
+// to extract the producer's paragraph inputs. The callback has the same
+// services, costs and sequence requirements as [Execution.ProduceInterior].
+// [content.BindSequenceChild] checks the child's original slot and subtree.
+//
+// The result retains the original root and producer capability. It can be
+// inspected, measured, laid out or filled independently after this execution
+// closes. Layout requires a live service for its preparation. To arrange
+// the result, pass it in the child's original slot to [NewContainer] and
+// call [Container.BindInterior] on the parent. An independent [LayoutService.Fill]
+// can split the child outside its keeps. Pass the original whole result
+// to the container even after a fill. Only the parent binds to the document.
+//
+// Failure returns invalid [Content]. The [Error] identifies the child
+// when available and wraps the producer's [layout.ExtensionError].
+// Inputs from a different extraction fail with [ErrUnadmittedContent].
+func (e *Execution) ProduceSequenceChild(ctx context.Context, child Content, p Producer) (Content, error) {
+	var out Content
+	err := e.withSequenceProducer(ctx, child, p, func(i *invocation, b ProducerBinding) error {
+		parent, err := child.sequenceParent()
+		if err != nil {
+			return err
+		}
+		seq, err := i.produceSequence(child, b)
+		if err != nil {
+			return err
+		}
+		bound, err := content.BindSequenceChild(parent, seq.root, seq.keeps, seq.leaves...)
+		if err != nil {
+			return err
+		}
+		// Preserve the extraction relationship but give this occurrence
+		// its own fitter, distinct from the original and other productions.
+		scope := *child.data.scope
+		result := *child.data
+		result.scope, result.checked = &scope, &bound
+		result.logical, result.producer = seq.logical, i.key
+		out = Content{&result}
+		return nil
+	})
+	if err != nil {
+		return Content{}, err
+	}
+	return out, nil
+}
+
+// Admission, callback and native binding share a single reservation.
+func (e *Execution) withSequenceProducer(ctx context.Context, host Content, p Producer, bind func(*invocation, ProducerBinding) error) error {
 	key := p.Capability()
 	err := e.invoke(ctx, func(r *hookRun) error {
 		return r.withProducer(key, func(i *invocation, b ProducerBinding) error {
-			var err error
-			out, err = i.produceInterior(host, b)
-			return err
+			if err := checkInteriorInputs(host, i.inputs); err != nil {
+				return err
+			}
+			if _, err := r.service(host); err != nil {
+				return err
+			}
+			return bind(i, b)
 		})
 	})
 	if err != nil {
 		info, _ := host.Info()
-		return content.PreparedInterior{}, failure("interior", info.Root,
+		return failure("interior", info.Root,
 			&layout.ExtensionError{Capability: key, Op: "produce", Err: err})
 	}
-	return out, nil
+	return nil
 }
 
 // Compose returns a complete Box, without consuming flow or choosing a page.

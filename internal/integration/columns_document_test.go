@@ -50,10 +50,15 @@ func columnsCatalog(t *testing.T) *template.Catalog {
 
 func loadColumnSheets(t *testing.T, sheets ...columnSheet) *template.Catalog {
 	t.Helper()
+	return loadColumnSheetsAtSize(t, 520, 520, sheets...)
+}
+
+func loadColumnSheetsAtSize(t *testing.T, width, height int, sheets ...columnSheet) *template.Catalog {
+	t.Helper()
 	var html strings.Builder
 	html.WriteString("<body>")
 	for _, sheet := range sheets {
-		fmt.Fprintf(&html, `<template id="%s" data-type="page"><div style="width:520px;height:520px">`, sheet.id)
+		fmt.Fprintf(&html, `<template id="%s" data-type="page"><div style="width:%dpx;height:%dpx">`, sheet.id, width, height)
 		for _, r := range sheet.frames {
 			fmt.Fprintf(&html, `<div style="position:fixed;flow-from:main;left:%gpx;top:%gpx;width:%gpx;height:%gpx"></div>`, r.X, r.Y, r.W, r.H)
 		}

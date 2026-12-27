@@ -43,7 +43,10 @@ func NewProducer(name string, inputs []Content, parameters map[string]string) (P
 
 // NewContainer snapshots ordered required inputs without layout or callbacks.
 // Every input must be valid and unexhausted, including prepared empty paragraphs.
-// A scoped sequence declaration cannot be used as a container input.
+// Use the result of [Execution.ProduceSequenceChild] to pass a sequence.
+// A callback's intermediate group fails with [ErrInvalidContent].
+// [Container.BindInterior] additionally requires whole inputs from the
+// original host, in their original slots.
 // A container with no items may produce ordinary source-less geometry.
 func NewContainer(name string, items ...Content) (Container, error) {
 	c, err := layout.NewCapability(name)
@@ -88,7 +91,8 @@ func (c Container) Capability() layout.Capability {
 }
 
 // ProduceRequest gives a producer independent copies of its inputs and string
-// parameters. During [Execution.ProduceInterior], Inputs contains only the
+// parameters. During [Execution.ProduceInterior] and
+// [Execution.ProduceSequenceChild], Inputs contains only the
 // authored children. Use Services synchronously, only until Produce returns.
 type ProduceRequest struct {
 	Context    context.Context
@@ -116,8 +120,8 @@ type MeasureRequest struct {
 }
 
 // ContentProducer returns an admitted or newly prepared Content value.
-// [Execution.ProduceInterior] requires a sequence of the supplied blocks
-// and the host's prepared prefix, if present.
+// [Execution.ProduceInterior] and [Execution.ProduceSequenceChild] require
+// a sequence of the supplied blocks and the host's prepared prefix, if present.
 // Production runs independently of measurement and layout.
 type ContentProducer interface {
 	Produce(ProduceRequest) (Content, error)
@@ -153,8 +157,9 @@ type IntrinsicFormatter interface {
 // PrepareGroup preserves the source identity of a complete [content.GroupInput].
 // Each call checks cancellation and charges work. All methods expire when the
 // callback returns. Failure rolls back preparations made by the invocation.
-// [Execution.ProduceInterior] offers scoped Prefix, Sequence and Keep methods
-// and disables paragraph preparation and nested production for that call.
+// [Execution.ProduceInterior] and [Execution.ProduceSequenceChild] offer
+// scoped Prefix, Sequence and Keep methods and disable paragraph preparation
+// and nested production for that call.
 type PreparationServices interface {
 	Check() error
 	PrepareText(TextRequest) (Content, error)

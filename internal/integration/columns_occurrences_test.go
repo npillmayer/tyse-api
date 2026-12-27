@@ -72,7 +72,7 @@ func (d columnsDocument) occurrences(t *testing.T, gaps [2]float32) [2]columnOcc
 			record(id)
 			sources.groups[id] = authoredPageGroup{story.roles[j], input}
 		}
-		f := columnsFixture{d, host, args, local, sources}
+		f := columnsFixture{columnHost{d, host, sources}, args, local}
 		pair := f.declare(t, &tracedColumns{policy: TwoColumns{Gap: gap}})
 		out[i] = columnOccurrence{f, pair, wantGap}
 	}

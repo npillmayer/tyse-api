@@ -7,7 +7,9 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 )
 
-// BindInterior assigns c to an authored host in the prepared document.
+// BindInterior assigns c to an authored host below the residual main root.
+// Hosts may share ordinary ancestors. Their bound subtrees must be disjoint.
+//
 // Construct c from all direct blocks extracted through [Item.Content] from
 // this exact host, in order. A slot may use the whole result of
 // [Execution.ProduceSequenceChild] for that child. Use the result whenever

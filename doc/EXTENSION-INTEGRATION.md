@@ -7,8 +7,8 @@ into a sequence or a formatter arranges it at each trial width. Both
 paths install a checked `content.PreparedInterior` at the original host.
 The host retains its place in the document and its CSS decoration.
 
-**Implemented through [B1.8](#b18--connect-both-extensions-to-tyse).**
-To try both extensions, [render the four TySE examples](../../tyse/examples/extensions/README.md).
+**Implemented through [B1.9](#b19--keep-the-article-wrappers).**
+To try both extensions, [render two articles](../../tyse/examples/extensions/README.md#keep-the-article-wrappers).
 For the underlying Go operations, start with the following examples.
 The [runnable Go example](../compose/admonition_example_test.go) adds a
 heading to an authored warning and keeps it with the first paragraph.
@@ -323,8 +323,9 @@ discussion](../../pagelayout/doc/API.md#container-formatting-and-page-arrangemen
    opening files (CLI exit 2).
 3. **The author marks each call.** A `section` uses `data-tyse="admonition"`
    and `data-title`. A `div` uses `data-tyse="columns"` and `data-gap` in
-   whole CSS pixels. Place either host directly under `body` in the main
-   flow. A warning can also occupy either or both direct slots of a panel.
+   whole CSS pixels. Either host can appear directly under `body` or
+   below [ordinary main-flow blocks](#b19--keep-the-article-wrappers).
+   A warning can also occupy either or both direct slots of a panel.
    See the [complete marker rules](../../tyse/internal/extensions/README.md#mark-a-block).
 
 With no names selected TySE processes the markup as ordinary HTML.
@@ -354,7 +355,7 @@ everything themselves.
    covers their text and the original paragraphs.
 3. **Construct the interior once.** After normalization and preparation,
    extract the participating blocks as [`Content`](../compose/content.go).
-   For a top-level host, bind the producer's sequence or the formatter's
+   For a document host, bind the producer's sequence or the formatter's
    container. For a sequence inside an arrangement, produce the child
    first and bind only its parent. Collect all bindings before fitting.
 4. **Try the interior at each candidate width.** The fitter considers
@@ -390,8 +391,8 @@ already prepared children remains an open case.
 **Structural fitting.** [TySE's renderer](../../tyse/internal/typeset/render.go)
 plans the document before preparing it. After preparation the application
 supplies the [checked bindings](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow)
-in `PaginationConfig.Interiors`. The main fitter uses a private copy
-of the root and bound hosts. Sequences share the original paragraph
+in `PaginationConfig.Interiors`. The main fitter copies the affected
+paths from the root to the hosts. Sequences share the original paragraph
 subtrees. Arrangements use an indivisible leaf with access to the
 prepared child blocks. Both preserve source order and anchors.
 The fitter excludes breaks inside a keep. The paginator checks planned
@@ -424,7 +425,7 @@ Keep the [existing module boundaries](API-REFACTORING.md#recommendation).
   [extensions package](../../tyse/internal/extensions/README.md) owns the
   two implementations and their marker rules.
 - `tyse-api/compose` checks the extraction, callback inputs and results.
-  It exposes the same producer operations for a top-level sequence and
+  It exposes the same producer operations for a standalone sequence and
   for a sequence used as an argument.
 - `pagelayout/content` owns the association with the source document,
   preparation and coverage checks. `css-box-layout` owns normalization,
@@ -447,6 +448,7 @@ selection, diagnostics and PDF publication.
 | B1.6 | The document fitter invokes the formatter during page search. |
 | B1.7 | A formatter takes a producer's checked result as a child. |
 | B1.8 | TySE can enable each extension per job. |
+| B1.9 | A publication can keep its article structure, CSS and page breaks around either extension. |
 
 ### B1.1 — Identify the authored arguments
 
@@ -595,7 +597,7 @@ application uses the warning.
   trial consumes neither child. [Delivery after closure](B1.7-PLAN.md#9-deliver-and-replay-the-selected-result)
   reproduces the selected heading, paragraphs and glyphs.
 
-This supports a paragraph sequence in any direct slot of a top-level
+This supports a paragraph sequence in any direct slot of a document
 arrangement. Nested arrangements, fragmentable rows and recursive
 marker evaluation remain outside the contract. Run the
 [example](../internal/integration/columns_warning_example_test.go) from `tyse-api`.
@@ -620,6 +622,42 @@ cover diagnostics, cancellation, concurrent jobs and retry. Errors retain
 the cause and identify the call where possible. A failed render returns
 no bytes and a zero summary. [File publication](../../tyse/internal/typeset/output.go)
 preserves the previous file.
+
+### B1.9 — Keep the article wrappers
+
+The [two-article example](../../tyse/examples/extensions/article.html)
+places a warning in the first article and a panel containing another
+warning in the second. Both articles keep their surrounding paragraphs,
+styles and source identities. CSS starts the second article on a new
+page. Removing the forced break allows continuous flow.
+
+**Which parent matters?** The source parent describes where the author
+put the element. `content.ParagraphPrefix.Parent` identifies the panel
+whose formatter will receive a warning as an argument.
+
+| Authored path below `body` | Source parent of warning | Prefix parent | Document binding |
+| --- | --- | --- | --- |
+| `main → article → warning` | Article | Zero | Warning |
+| `main → article → panel → warning` | Panel | Panel | Panel |
+
+The [path check](../../pagelayout/content/README.md#bind-an-authored-interior)
+matches each authored static block to one normalized slot under the
+same parent. There is no special treatment of article tags. A wrapper
+between a panel and a warning prevents the warning from occupying a
+direct slot. The [walkthrough](../../tyse/examples/extensions/README.md#fix-an-indirect-warning)
+shows the error and the correction.
+
+The application extracts whole items through the original ancestors and
+submits one batch of disjoint document bindings. Each binding owns its
+entire subtree. The checked child stays in its panel slot. The engine
+copies shared ancestors once for that batch. The standalone warning
+can continue at a new width, while the panel still moves as one row.
+See the [Go example](../compose/README.md#arrange-authored-blocks-during-page-search).
+
+**Exit check passed.** The [publication checks](B1.9-PLAN.md#9-compare-manual-and-prepared-publications)
+compare equivalent manual and verified inputs with both stylesheet
+orders. The summaries and PDF bytes agree. The [implementation review](B1.9-PLAN.md#10-review-and-publish-the-contract)
+records the remaining limits.
 
 ## Questions to revisit
 

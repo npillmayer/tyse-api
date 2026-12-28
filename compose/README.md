@@ -404,12 +404,31 @@ Choose the operation by what the HTML already contains.
 
 **Keep the original host.** Record marked elements in `ResolveBox` and
 return a zero box, `false` and `nil` to leave the HTML intact. Plan and
-prepare the document once. The [example's host lookup](../internal/integration/authored_arguments_test.go)
-matches each observed source to an item of the residual root and uses
-`Item.Content()` to obtain the whole host. Extract **all** participating
+prepare the document once. Start with `compose.NewContent(prepared, doc.Residual().Root)`.
+The [two-panel example](../internal/integration/columns_document_example_test.go)
+finds both hosts among the root items. The [wrapped article](../internal/integration/wrapped_article_test.go)
+follows `Content.Items()` and `Item.Content()` through `main` and `article`
+to the observed hosts. Keep each whole host and extract **all** participating
 block items from that same handle, once and in source order. The
 [marker checks](../internal/integration/columns_binding_test.go) require
 two divs and parse the gap. These are application choices.
+
+**Decide which hosts belong in the batch.** The source parent describes
+the HTML. `ParagraphPrefix.Parent` records a panel's claim to a direct
+child. For the [article example](../internal/integration/wrapped_article_test.go)
+use the following rules.
+
+| Warning location | Prefix parent | Producer operation | Entry in `cfg.Interiors` |
+| --- | --- | --- | --- |
+| Inside an ordinary article | Zero | `ProduceInterior` | Warning |
+| Directly inside a panel in the article | Panel source | `ProduceSequenceChild` | Panel only |
+
+Submit both entries together when the article contains both examples.
+The [supported path](../../pagelayout/content/README.md#bind-an-authored-interior)
+requires one matching normalized slot per authored step. Ordinary
+ancestors can be shared. Overlapping document bindings fail in either
+order. Keep the warning returned by the child producer in its exact
+slot, even if another warning has the same text and styles.
 
 For each `host`, use `host.Items()` and `Item.Content()` to stage a
 checked interior and a formatter binding. Here `interiors` is a slice of
@@ -503,10 +522,12 @@ document once. Find the section by its source in the residual main tree and
 retain its whole block as `host`. The [Go fixture](../internal/integration/authored_sequence_test.go)
 shows the full path from marker to selected pages.
 
-Use the document's [layout service](#host-setup). The section must be
-a direct child of the residual root. Extract its whole paragraph blocks
-once from this exact host. Each occurrence gets its own producer, even
-when two warnings have identical text.
+Use the document's [layout service](#host-setup). The section can sit
+below [ordinary wrappers](../../pagelayout/content/README.md#bind-an-authored-interior)
+in the residual main tree. For a standalone warning inside an article,
+leave `content.ParagraphPrefix.Parent` unset. Extract the whole paragraph
+blocks once from the section. Each occurrence gets its own producer,
+even when two warnings have identical text.
 
 ```go
 items, err := host.Items()
@@ -675,7 +696,8 @@ shows the exact lines that follow at each width.
 
 ## Fill a warning inside a panel
 
-Suppose the warning section is a direct child of a top-level panel.
+Suppose the warning section is a direct child of a panel. The panel
+itself can sit inside an article. Only the panel gets a document binding.
 Use [`Execution.ProduceSequenceChild`](execution.go) to get a reusable
 `Content` value for the section. The [same admonition producer](../internal/integration/admonition_sequence_test.go)
 can declare the heading and keep before it knows the available space.

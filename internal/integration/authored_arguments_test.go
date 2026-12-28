@@ -337,7 +337,7 @@ var (
 	errAuthoredInline   = errors.New("unsupported inline content among direct block arguments")
 )
 
-// These fixtures place every host directly under body. An anonymous wrapper
+// This lookup handles fixtures with hosts directly under body. An anonymous block
 // can share the host's style context, so match the actual source element.
 func (seen authoredObservation) preparedHost(run authoredRun, index int) (authoredHost, error) {
 	doc := run.prepared.Document()

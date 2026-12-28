@@ -18,11 +18,18 @@
 // of its paragraphs to fit together. Include a prepared heading first and
 // keep it with at least the first authored paragraph.
 //
-// For a top-level host, install the binding from [Execution.ProduceInterior]
-// in pagelayout.PaginationConfig.Interiors. The producer execution and layout
-// service can close before search. Keep the document session open for fitting.
+// A document host can sit below ordinary blocks such as main and article.
+// Follow [Content.Items] and [Item.Content] from the residual root and keep
+// the whole host. Extract its arguments once from that same handle.
+// Leave content.ParagraphPrefix.Parent zero for a standalone warning.
+// Set it to the panel's source for a warning in a direct panel slot.
 //
-// For a direct child of a top-level host, [Execution.ProduceSequenceChild]
+// For a sequence in document flow, install the binding from
+// [Execution.ProduceInterior] in pagelayout.PaginationConfig.Interiors.
+// The producer execution and layout service can close before search.
+// Keep the document session open for fitting.
+//
+// For a direct child of an arrangement host, [Execution.ProduceSequenceChild]
 // returns a reusable [Content] value. Extract the child and its paragraphs
 // with [Item.Content]. After production, close the execution and use the
 // document service to measure, lay out or fill the child independently.
@@ -33,6 +40,8 @@
 // Call [Container.BindInterior] on the host used for extraction.
 // Install the result in pagelayout.PaginationConfig.Interiors and supply
 // the matching [Execution] in Containers through the last page trial.
+// Document bindings may share ordinary ancestors. Each owns a disjoint
+// subtree, so install only the panel for a warning in one of its slots.
 // Use the callback's [LayoutServices] for the original children. Leave
 // the active document session out of [ExecutionConfig.Services].
 //

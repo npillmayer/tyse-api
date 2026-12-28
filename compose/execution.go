@@ -138,9 +138,10 @@ func (e *Execution) Produce(ctx context.Context, p Producer) (Content, error) {
 	return out, nil
 }
 
-// ProduceInterior calls p once to bind a whole authored block directly
-// under the residual root. For a block inside an arrangement host, use
-// [Execution.ProduceSequenceChild].
+// ProduceInterior calls p once to bind a whole authored block in document
+// flow. Ordinary blocks may enclose the host below the residual main root.
+// For a direct child of an arrangement host, use [Execution.ProduceSequenceChild].
+//
 // Supply the host and a producer with all its direct block inputs extracted
 // through [Item.Content] in order. The execution borrows their layout service.
 //
@@ -183,10 +184,11 @@ func (e *Execution) ProduceInterior(ctx context.Context, host Content, p Produce
 	return out, nil
 }
 
-// ProduceSequenceChild calls p once for an authored block extracted with
-// [Item.Content] from a whole top-level panel. Supply the exact child used
-// to extract the producer's paragraph inputs. The callback has the same
-// services, costs and sequence requirements as [Execution.ProduceInterior].
+// ProduceSequenceChild calls p once for a direct child extracted with
+// [Item.Content] from a whole panel. Ordinary blocks may enclose the panel.
+// Supply the exact child used to extract the producer's paragraph inputs.
+// The callback uses the same services, costs and sequence requirements
+// as [Execution.ProduceInterior].
 // [content.BindSequenceChild] checks the child's original slot and subtree.
 //
 // The result retains the original root and producer capability. It can be

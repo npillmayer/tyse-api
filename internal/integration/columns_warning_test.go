@@ -72,6 +72,11 @@ func (d columnsDocument) warningColumns() (warningColumnFixture, error) {
 	if err != nil {
 		return warningColumnFixture{}, err
 	}
+	return d.warningChildren(outer, warning)
+}
+
+// Keep the panel handle the caller reached through the prepared document.
+func (d columnsDocument) warningChildren(outer authoredHost, warning content.SourceInfo) (warningColumnFixture, error) {
 	args, err := outer.arguments()
 	if err != nil {
 		return warningColumnFixture{}, err

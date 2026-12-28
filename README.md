@@ -3,6 +3,8 @@
 Use these Go packages to supply paragraphs, compose finished boxes for a
 document or try layouts in regions you supply.
 The [TySE typesetter](../tyse/README.md) owns the command line and the job.
+To try the extensions on HTML, run [TySE's PDF examples](../tyse/examples/extensions/README.md).
+The table below shows how to implement similar features in your own Go application.
 
 | What you want to do | Entry point | Start here |
 | --- | --- | --- |

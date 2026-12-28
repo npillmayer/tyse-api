@@ -7,6 +7,12 @@ or a [mixed-style paragraph](#prepare-an-existing-paragraph). You can also
 [declare paragraphs for an empty HTML block](#let-a-warning-span-frames)
 before the document is prepared.
 
+To see these operations in a typesetter, [render TySE's four examples](../../tyse/examples/extensions/README.md).
+TySE's [application package](../../tyse/internal/extensions/README.md)
+interprets `data-tyse`, selects `admonition` and `columns` per job and
+divides the space after the gap equally. In your own application you
+choose how to recognize a host and which Go callbacks to supply.
+
 ```go
 import "github.com/npillmayer/tyse-api/compose"
 ```

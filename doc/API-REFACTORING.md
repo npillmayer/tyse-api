@@ -1,7 +1,8 @@
 # Refactoring the TySE extension API
 
-**Status · 19 December 2026.** All six [migration steps](#migration-status)
-are complete.
+**Status after B1.8.** All six [migration steps](#migration-status)
+are complete. [TySE now uses the Go API](#tyse-application-dependencies)
+to offer two content extensions per job.
 [`compose`](../compose/README.md) and [`flow`](../flow/README.md) now live in
 `tyse-api`. The paginator can [place fixed and responsive interiors and
 continue generated paragraphs across frames](CUSTOM-BOXES.md).
@@ -26,9 +27,9 @@ The current contracts are documented in
 ## Recommendation
 
 **Keep the typesetter in `tyse` and centralize the reusable Go API for extension
-authors in `tyse-api`.** The proposed dependency direction is from `tyse` to
-`tyse-api`. The typesetter would choose extensions for a job, supply concrete
-services and manage their lifetimes. The API packages would use the engines'
+authors in `tyse-api`.** The dependency runs from `tyse` to
+`tyse-api`. The typesetter chooses extensions for a job, supplies concrete
+services and manages their lifetimes. The API packages use the engines'
 public contracts without importing `tyse` or its internal packages.
 
 Each engine retains responsibility for validating and changing the state it
@@ -45,7 +46,7 @@ or a drawing target without importing either TySE module.
 | Insert a fixed custom box between paragraphs | [`content.LoadOptions.ResolveBox`](../../pagelayout/content/load.go) binds the interior to its source element | CSS fits the wrapper. [`WalkPage`](../../pagelayout/paint/paint.go) visits the selected interior in reading order. |
 | Recolor text or suppress backgrounds | Existing `print.Transform` and `print.Rewrite` | `print` constructs a new logical page, the target checks renderability |
 | Export to another device | Implement `print.Target` | The destination validates each batch and owns device resources |
-| Enable these policies for a publication | Job configuration in `tyse` | The typesetter owns ordering, resource lifetime, failure handling and publication |
+| Enable the compiled warning and columns implementations | [Job configuration in `tyse`](../../tyse/internal/typeset/README.md#enable-a-warning-inside-a-panel) | The typesetter owns ordering, resource lifetime, failure handling and publication |
 
 A single module can support separate packages. Avoid a root package that imports
 every stage, a second copy of the value types, or a global extension registry. The
@@ -370,6 +371,31 @@ found the same drawing through direct PDF callbacks, neutral callbacks
 targeting PDF and unchanged capture followed by replay. The
 [TySE failure test](../../tyse/internal/typeset/render_test.go) also
 verified that a late decoration error preserves the existing output file.
+
+## TySE application dependencies
+
+The [runnable examples](../../tyse/examples/extensions/README.md) show
+where application policy enters the layout. TySE recognizes `data-tyse`
+and enables `admonition` and `columns` per job. It chooses the heading
+style, the keep with the first paragraph and an indivisible row with
+two equal tracks. Other applications can supply their own producers
+and formatters through [`compose`](../compose/README.md).
+
+The [B1.8 checks](B1.8-PLAN.md#final-checks) used `GOWORK=off` and
+the counting convention of the [original study](#import-graph-before-extraction).
+
+| Production package | Reachable packages | Responsibility |
+| --- | ---: | --- |
+| [`tyse/internal/extensions`](../../tyse/internal/extensions/README.md) | 28 | Its only direct imports outside the standard library are `tyse-api/compose`, `pagelayout/content` and `css-box-layout/layout`. |
+| [`tyse/cmd/tyse`](../../tyse/cmd/tyse/README.md) | 122 | The CLI reaches the shared renderer, prepared publication reader, content extensions, font services and `docrender/adapter/pagelayoutpdf`. |
+
+[`internal/typeset`](../../tyse/internal/typeset/pagination.go) connects
+the callbacks to the paginator. The extensions package has no dependency
+on the command, template solver, root paginator, concrete typography or
+PDF. The command does not need `tyse-api/flow`. The Go API remains
+independent of the application, and the engines remain independent of
+both TySE modules. [Output extensions](OUTPUT-EXTENSIONS.md) and page
+arrangement hooks remain separate decisions.
 
 ## Decisions still open
 

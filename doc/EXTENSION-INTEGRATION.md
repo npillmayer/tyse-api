@@ -7,20 +7,20 @@ into a sequence or a formatter arranges it at each trial width. Both
 paths install a checked `content.PreparedInterior` at the original host.
 The host retains its place in the document and its CSS decoration.
 
-**Implemented through [B1.7](#b17--place-the-admonition-in-a-column).**
+**Implemented through [B1.8](#b18--connect-both-extensions-to-tyse).**
+To try both extensions, [render the four TySE examples](../../tyse/examples/extensions/README.md).
+For the underlying Go operations, start with the following examples.
 The [runnable Go example](../compose/admonition_example_test.go) adds a
 heading to an authored warning and keeps it with the first paragraph.
 The remainder can reflow in a narrower frame. The [columns example](../compose/README.md#arrange-authored-blocks-during-page-search)
 arranges two prepared blocks at widths chosen during page search.
 The [combined example](../internal/integration/columns_warning_example_test.go)
-passes the whole warning to that formatter. The examples play the role
-of the application. [B1.8](#b18--connect-both-extensions-to-tyse) covers
-registration and selection in TySE.
+passes the whole warning to that formatter.
 
 | Extension | Result constructed once per occurrence | What happens when the frame changes |
 | --- | --- | --- |
 | [Admonition](#the-admonition) | A sequence with a generated heading kept together with the first authored paragraph | The fitter wraps the text, respects the keep and can continue later paragraphs in another frame. |
-| [Columns formatter](#the-columns-formatter) | A host binding for two authored blocks, paired with a separate formatter binding | The bound formatter chooses child widths and returns one indivisible row or stack per trial. |
+| [Columns formatter](#the-columns-formatter) | A host binding for two authored blocks, paired with a separate formatter binding | TySE fits two equal tracks in one indivisible row. A separate Go example can switch to a stack. |
 | [Warning in a column](#b17--place-the-admonition-in-a-column) | A checked warning in its original slot beside the second block, with one binding for the panel | Both children reflow from the beginning. The panel moves as a unit. |
 
 The design combines **declarative composition** for reading order and
@@ -125,9 +125,11 @@ sets weight 700 and declares the decoded `data-title` as a
 [`content.ParagraphPrefix`](../../pagelayout/content/README.md#prepare-a-paragraph-for-an-authored-section).
 The application prepares that heading, H, together with the document.
 
-The [producer](../compose/README.md#keep-a-prepared-heading-with-the-first-paragraph)
-still receives three authored arguments, P1, P2 and P3. It retrieves
-H through its scoped services and returns one declaration.
+In this example the [producer](../compose/README.md#keep-a-prepared-heading-with-the-first-paragraph)
+receives three authored arguments, P1, P2 and P3. It retrieves H
+through its scoped services and returns one declaration. The
+[TySE implementation](../../tyse/internal/extensions/admonition.go)
+accepts any positive number of direct paragraphs.
 
 ```text
 H       = Prefix()
@@ -310,28 +312,27 @@ discussion](../../pagelayout/doc/API.md#container-formatting-and-page-arrangemen
 
 ## How a name reaches a Go implementation
 
-Today [TySE](../../tyse/go.mod) has no dependency on `tyse-api` and
-its [CLI](../../tyse/internal/cli/cli.go) has no extension selection.
-The proposal combines a naming convention in HTML with explicit
-registration in the application.
+1. **The application supplies the implementations.** TySE compiles
+   [two definitions](../../tyse/internal/extensions/selection.go).
+   The reusable Go API accepts callbacks without prescribing HTML names.
+2. **The caller enables names for one job.** Pass
+   [`--extension admonition --extension columns`](../../tyse/cmd/tyse/README.md#select-extensions-for-one-invocation)
+   or set [`typeset.Options.Extensions`](../../tyse/internal/typeset/README.md#enable-a-warning-inside-a-panel)
+   inside TySE. Use either name alone when the document needs only one.
+   Order is immaterial. A repeated or unknown option value fails before
+   opening files (CLI exit 2).
+3. **The author marks each call.** A `section` uses `data-tyse="admonition"`
+   and `data-title`. A `div` uses `data-tyse="columns"` and `data-gap` in
+   whole CSS pixels. Place either host directly under `body` in the main
+   flow. A warning can also occupy either or both direct slots of a panel.
+   See the [complete marker rules](../../tyse/internal/extensions/README.md#mark-a-block).
 
-| Decision | Proposed owner | Example |
-| --- | --- | --- |
-| Register an available implementation | The Go application | Associate `columns` with a formatter compiled into TySE. |
-| Enable an extension | The typesetting job | Make `columns` available for this publication. |
-| Invoke it at a particular place | The document author | Mark a `div` with `data-tyse="columns"` and supply two children. |
-
-For the first experiment, use one name per marked element and one
-implementation per enabled name. The extension interprets `data-title`
-or `data-gap`. CSS classes remain available for styling. Reject ambiguous
-registrations and unknown names explicitly requested by a job. Keep
-selection local to the job and avoid global registration in Go `init`.
-
-The spelling `data-tyse` and the policy for an unavailable extension in
-HTML remain open. Ordinary HTML processing would preserve the warning
-text and stack the columns. A diagnostic would help catch misspellings.
-A later selector mapping could associate `section.warning` with a Go
-implementation.
+With no names selected TySE processes the markup as ordinary HTML.
+Once the caller opts in, every participating marker needs an enabled
+implementation. For example, enabling only `columns` for the
+[combined input](../../tyse/examples/extensions/combined.html) reports
+the child section and suggests `--extension admonition` (CLI exit 1).
+CSS classes remain available for styling.
 
 ## What the arguments mean
 
@@ -346,7 +347,7 @@ everything themselves.
 
 1. **Recognize the call during loading.** [`content.SourceInfo`](../../pagelayout/content/document.go)
    provides attributes, text style and child IDs. The [loader](../../pagelayout/content/resolve_box.go)
-   requires an empty host for its load-time bindings. The experiment
+   requires an empty host for its load-time bindings. TySE
    observes the marker in `ResolveBox` and declines replacement.
 2. **Declare any heading before preparation.** Plan the ordinary document
    and collect the prefixes for all marked hosts. One document preparation
@@ -419,8 +420,9 @@ ordinary document flow.
 Keep the [existing module boundaries](API-REFACTORING.md#recommendation).
 
 - `tyse` selects Go implementations, supplies job services and manages
-  diagnostics, resource lifetimes and publication. A possible home for
-  compiled-in extensions is `tyse/internal/extensions`.
+  diagnostics, resource lifetimes and publication. Its
+  [extensions package](../../tyse/internal/extensions/README.md) owns the
+  two implementations and their marker rules.
 - `tyse-api/compose` checks the extraction, callback inputs and results.
   It exposes the same producer operations for a top-level sequence and
   for a sequence used as an argument.
@@ -432,8 +434,9 @@ Keep the [existing module boundaries](API-REFACTORING.md#recommendation).
 ## Recommended sequence for B1
 
 The [integration tests](../internal/integration/) exercise explicit Go
-bindings, ordinary main flow and fixed frame dimensions. The remaining
-application work concerns extension selection, diagnostics and publication.
+bindings, ordinary main flow and fixed frame dimensions. The
+[application tests](B1.8-PLAN.md#9-compare-the-selected-pdfs) cover
+selection, diagnostics and PDF publication.
 
 | Milestones | Result to review before moving on |
 | --- | --- |
@@ -603,23 +606,20 @@ go test ./internal/integration -run '^TestColumnsWarningExample$' -count=1 -v
 
 ### B1.8 — Connect both extensions to TySE
 
-Settle registration, job selection and unavailable-name behavior.
-Connect the proven bindings to [TySE's renderer](../../tyse/internal/typeset/render.go).
-Use the same selection for manual files and
-[prepared publications](../../tyse/doc/PREPARED-PROJECT.md). Preserve
-stylesheet order and the version 1 descriptor. Publish the checked Go
-operations, examples and module boundaries in the package guides.
+[TySE's renderer](../../tyse/internal/typeset/render.go) uses the same
+[job selection](#how-a-name-reaches-a-go-implementation) for manual files
+and [prepared publications](../../tyse/doc/PREPARED-PROJECT.md). The
+version 1 descriptor and stylesheet order are unchanged. The renderer
+closes the formatter execution and preparation session before painting.
+It retains the fonts needed by the selected pages through delivery.
 
-**Exit check.** Compare PDFs for ordinary HTML, the warning alone,
-the columns alone and a document using both. Check diagnostics for
-unknown names, isolation between jobs and recovery after a failed render.
-
-On failure or cancellation, release job resources, preserve the cause
-and add the extension name and source location where available. Keep
-borrowed fonts alive through painting after preparation closes. Preserve
-[TySE's publication guarantee](../../tyse/internal/typeset/output.go).
-A failed render returns no bytes and a zero summary, leaves the previous
-file intact and cannot affect a subsequent job.
+**Exit check passed.** The [four examples](B1.8-PLAN.md#11-review-and-publish-the-contract)
+cover ordinary HTML, each extension and their combination. The
+[failure and isolation tests](B1.8-PLAN.md#10-prove-failure-recovery-and-job-isolation)
+cover diagnostics, cancellation, concurrent jobs and retry. Errors retain
+the cause and identify the call where possible. A failed render returns
+no bytes and a zero summary. [File publication](../../tyse/internal/typeset/output.go)
+preserves the previous file.
 
 ## Questions to revisit
 

@@ -1,6 +1,6 @@
 # Integrating Go extensions into TySE
 
-**Stages B1, C1 and C2 · Design and implementation.** An author marks an HTML
+**Stages B1 and C1–C3 · Design and implementation.** An author marks an HTML
 element as an extension call. TySE supplies the participating children
 as prepared `compose.Content` values. A producer groups the material
 into a sequence or a formatter arranges it at each trial width. Both
@@ -20,6 +20,8 @@ passes the whole warning to that formatter.
 The [C1 labelled block](#c1--arrange-a-label-and-description) tests the
 Go API independently. [C2](#c2--enable-labelled-blocks-in-tyse) follows
 TySE's own implementation from a job option to the resulting PDF.
+[C3](#c3--define-each-compiled-extension-once) shows where to add another
+formatter that takes the same arguments.
 
 | Extension | Result constructed once per occurrence | What happens when the frame changes |
 | --- | --- | --- |
@@ -318,7 +320,9 @@ discussion](../../pagelayout/doc/API.md#container-formatting-and-page-arrangemen
 ## How a name reaches a Go implementation
 
 1. **The application supplies the implementations.** TySE compiles
-   [three definitions](../../tyse/internal/extensions/selection.go).
+   [three definitions](../../tyse/internal/extensions/definitions.go).
+   Each pairs a name and argument rule with a producer function or a
+   formatter constructor. The same list supplies CLI help and diagnostics.
    The reusable Go API accepts callbacks without prescribing HTML names.
 2. **The caller enables names for one job.** Pass
    [`--extension NAME`](../../tyse/cmd/tyse/README.md#select-extensions-for-one-invocation)
@@ -701,12 +705,36 @@ first frame became a stack in the narrower second frame. The
 [PDF checks](../../tyse/internal/typeset/extension_labelled_pdf_test.go)
 found the same placement in manual and verified publication jobs.
 
-**Next review.** The [C2 inventory](C2-PLAN.md#record-for-c3) identifies
-repeated decisions about names, marker rules and callback selection.
-For C3, test whether one private definition per compiled extension can
-express these choices. Leave source identity, prepared arguments and
-callback bindings with each occurrence. The third extension required
-no new operation in `compose` or the engines.
+## C3 — Define each compiled extension once
+
+The [C2 inventory](C2-PLAN.md#change-inventory) counted eleven places
+where adding `labelled` required a name or its own selection field.
+For another formatter with the same argument rule and no nested calls,
+the [C3 review](C3-PLAN.md#6-review-the-result) found **two edits in one
+file** following TySE's convention. Declare the name and add its entry
+to [`compiledDefinitions`](../../tyse/internal/extensions/definitions.go).
+The count excludes the layout algorithm, tests and documentation.
+
+The difference between `columns` and `labelled` illustrates the boundary.
+Both require a `div`, a gap and two blocks. Only the `columns` entry
+permits `admonition` in a direct slot. Each job [selects names](../../tyse/internal/extensions/selection.go)
+independently. Each occurrence supplies its own gap and prepared children.
+Binding constructs its formatter once. Page trials can reuse that
+formatter at different widths.
+
+The [fourth formatter test](../../tyse/internal/extensions/definitions_test.go)
+gave a private job a new name, `probe`, and the labelled algorithm.
+In one article the 12 px gap yielded a row and the 20 px gap a stack
+at the same width. A deliberate failure in a parallel job identified
+the second occurrence and its description. The CLI still accepts only
+the three shipped names.
+
+Keep the [definition list private to TySE](../../tyse/internal/extensions/README.md#add-a-compiled-formatter).
+An independent Go client already supplies callbacks through `compose`.
+A formatter taking three blocks would first need a new TySE argument
+rule. Revisit registration if a client needs to install an implementation
+into TySE at run time, for example from a project script. C3 introduces
+no scripting or registration API.
 
 ## Questions to revisit
 

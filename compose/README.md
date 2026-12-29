@@ -7,11 +7,11 @@ or a [mixed-style paragraph](#prepare-an-existing-paragraph). You can also
 [declare paragraphs for an empty HTML block](#let-a-warning-span-frames)
 before the document is prepared.
 
-To see these operations in a typesetter, [render TySE's four examples](../../tyse/examples/extensions/README.md).
+To see these operations in a typesetter, [render TySE's examples](../../tyse/examples/extensions/README.md).
 TySE's [application package](../../tyse/internal/extensions/README.md)
-interprets `data-tyse`, selects `admonition` and `columns` per job and
-divides the space after the gap equally. In your own application you
-choose how to recognize a host and which Go callbacks to supply.
+interprets `data-tyse` and selects `admonition`, `columns` and `labelled`
+per job. In your own application you choose how to recognize a host
+and which Go callbacks to supply.
 
 ```go
 import "github.com/npillmayer/tyse-api/compose"
@@ -387,9 +387,9 @@ usable with the borrowed fonts alive. These trials use an idle session.
 
 At 360 px, “Requires” fits beside its description. Replacing just the
 label with “Operating system” moves the description below it. The
-[Go example](../internal/integration/labelled_example_test.go) uses
-the following fragment and two variants. The `labelled` marker belongs
-to this example. TySE currently accepts `admonition` and `columns`.
+[standalone Go example](../internal/integration/labelled_example_test.go)
+from C1 uses the following fragment and two variants. It supplies
+its own marker checks and formatter using the public Go API.
 
 ```html
 <div data-tyse="labelled" data-gap="12">
@@ -437,6 +437,15 @@ panel in `Rest()`. Retrying it at 360 × 100 px measures both children
 again and fits the stack. The [document test](../internal/integration/labelled_document_test.go)
 also shows why `Compose` measures afresh at `r.ContentWidth`. Wrapper
 edges can reduce a 460 px measurement offer to 448 px at layout time.
+
+**In TySE**, run the [C2 walkthrough](../../tyse/examples/extensions/README.md#compare-two-labels)
+with `--extension labelled`. TySE ships its own [formatter](../../tyse/internal/extensions/labelled.go)
+and [marker rules](../../tyse/internal/extensions/README.md#labelled).
+Each marked `div` takes two direct `div` children and a required
+`data-gap` in whole CSS pixels. One flag enables every occurrence.
+The [integration review](../doc/C2-PLAN.md#record-for-c3) explains
+which decisions belong to TySE. Neither implementation adds a
+label-specific operation to `compose`.
 
 ### Arrange authored blocks during page search
 

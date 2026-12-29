@@ -376,13 +376,15 @@ verified that a late decoration error preserves the existing output file.
 
 The [runnable examples](../../tyse/examples/extensions/README.md) show
 where application policy enters the layout. TySE recognizes `data-tyse`
-and enables `admonition` and `columns` per job. It chooses the heading
-style, the keep with the first paragraph and an indivisible row with
-two equal tracks. Other applications can supply their own producers
-and formatters through [`compose`](../compose/README.md).
+and enables `admonition`, `columns` and `labelled` per job. It chooses
+the heading style and keep for a warning, equal tracks for columns
+and a row or stack for a label and its description. Other applications
+can supply their own producers and formatters through [`compose`](../compose/README.md).
 
 The [B1.8 checks](B1.8-PLAN.md#final-checks) used `GOWORK=off` and
 the counting convention of the [original study](#import-graph-before-extraction).
+The [C2 checks](C2-PLAN.md#6-publish-the-example-and-assess-the-integration)
+found the same counts after adding `labelled`.
 
 | Production package | Reachable packages | Responsibility |
 | --- | ---: | --- |

@@ -1,14 +1,15 @@
 # Integrating Go extensions into TySE
 
-**Stage B1 · Design and implementation.** An author marks an HTML
+**Stages B1, C1 and C2 · Design and implementation.** An author marks an HTML
 element as an extension call. TySE supplies the participating children
 as prepared `compose.Content` values. A producer groups the material
 into a sequence or a formatter arranges it at each trial width. Both
 paths install a checked `content.PreparedInterior` at the original host.
 The host retains its place in the document and its CSS decoration.
 
-**TySE implements [B1.9](#b19--keep-the-article-wrappers).**
-To try both extensions, [render two articles](../../tyse/examples/extensions/README.md#keep-the-article-wrappers).
+**TySE ships three Go extensions.** [Render two articles](../../tyse/examples/extensions/README.md#keep-the-article-wrappers)
+to try `admonition` and `columns`, or [compare two labels](../../tyse/examples/extensions/README.md#compare-two-labels)
+to try `labelled`.
 For the underlying Go operations, start with the following examples.
 The [runnable Go example](../compose/admonition_example_test.go) adds a
 heading to an authored warning and keeps it with the first paragraph.
@@ -16,15 +17,16 @@ The remainder can reflow in a narrower frame. The [columns example](../compose/R
 arranges two prepared blocks at widths chosen during page search.
 The [combined example](../internal/integration/columns_warning_example_test.go)
 passes the whole warning to that formatter.
-The [C1 labelled block](#c1--arrange-a-label-and-description) tests a
-third extension against the Go API alone.
+The [C1 labelled block](#c1--arrange-a-label-and-description) tests the
+Go API independently. [C2](#c2--enable-labelled-blocks-in-tyse) follows
+TySE's own implementation from a job option to the resulting PDF.
 
 | Extension | Result constructed once per occurrence | What happens when the frame changes |
 | --- | --- | --- |
 | [Admonition](#the-admonition) | A sequence with a generated heading kept together with the first authored paragraph | The fitter wraps the text, respects the keep and can continue later paragraphs in another frame. |
 | [Columns formatter](#the-columns-formatter) | A host binding for two authored blocks, paired with a separate formatter binding | TySE fits two equal tracks in one indivisible row. A separate Go example can switch to a stack. |
 | [Warning in a column](#b17--place-the-admonition-in-a-column) | A checked warning in its original slot beside the second block, with one binding for the panel | Both children reflow from the beginning. The panel moves as a unit. |
-| [Labelled block (Go example)](../compose/README.md#arrange-a-label-and-description) | A formatter binding for an authored label and description | The formatter measures the label and the description at each offer. It can switch between a row and a stack. |
+| [Labelled block](#c2--enable-labelled-blocks-in-tyse) | A formatter binding for an authored label and description | The formatter measures both children at each offer. It can switch between a row and a stack. |
 
 The design combines **declarative composition** for reading order and
 page breaks with **user-defined formatters** for spatial arrangements.
@@ -316,19 +318,19 @@ discussion](../../pagelayout/doc/API.md#container-formatting-and-page-arrangemen
 ## How a name reaches a Go implementation
 
 1. **The application supplies the implementations.** TySE compiles
-   [two definitions](../../tyse/internal/extensions/selection.go).
+   [three definitions](../../tyse/internal/extensions/selection.go).
    The reusable Go API accepts callbacks without prescribing HTML names.
 2. **The caller enables names for one job.** Pass
-   [`--extension admonition --extension columns`](../../tyse/cmd/tyse/README.md#select-extensions-for-one-invocation)
-   or set [`typeset.Options.Extensions`](../../tyse/internal/typeset/README.md#enable-a-warning-inside-a-panel)
-   inside TySE. Use either name alone when the document needs only one.
+   [`--extension NAME`](../../tyse/cmd/tyse/README.md#select-extensions-for-one-invocation)
+   once per name or set [`typeset.Options.Extensions`](../../tyse/internal/typeset/README.md#select-inputs)
+   inside TySE. A single flag enables every occurrence of that name.
    Order is immaterial. A repeated or unknown option value fails before
    opening files (CLI exit 2).
 3. **The author marks each call.** A `section` uses `data-tyse="admonition"`
-   and `data-title`. A `div` uses `data-tyse="columns"` and `data-gap` in
-   whole CSS pixels. Either host can appear directly under `body` or
+   and `data-title`. A `div` uses `data-tyse="columns"` or `data-tyse="labelled"`
+   and a required `data-gap` in whole CSS pixels. A host can appear under `body` or
    below [ordinary main-flow blocks](#b19--keep-the-article-wrappers).
-   A warning can also occupy either or both direct slots of a panel.
+   Only a warning in a direct slot of `columns` can be a nested call.
    See the [complete marker rules](../../tyse/internal/extensions/README.md#mark-a-block).
 
 With no names selected TySE processes the markup as ordinary HTML.
@@ -354,7 +356,7 @@ everything themselves.
    requires an empty host for its load-time bindings. TySE
    observes the marker in `ResolveBox` and declines replacement.
 2. **Declare any heading before preparation.** Plan the ordinary document
-   and collect the prefixes for all marked hosts. One document preparation
+   and collect the prefixes for the marked warnings. One document preparation
    covers their text and the original paragraphs.
 3. **Construct the interior once.** After normalization and preparation,
    extract the participating blocks as [`Content`](../compose/content.go).
@@ -418,7 +420,7 @@ belong to the formatter and need their own geometry checks.
 Rejected trials consume nothing. A finished box alone cannot
 [advance a parent or construct its remainder](../../pagelayout/doc/API.md#deriving-a-parent-selection-from-child-selections).
 An independent [`BlockFlow`](CUSTOM-BOXES.md#where-blockflow-fits) would
-put the caller in charge of a separate queue. Both examples belong in
+put the caller in charge of a separate queue. All three extensions belong in
 ordinary document flow.
 
 Keep the [existing module boundaries](API-REFACTORING.md#recommendation).
@@ -426,7 +428,7 @@ Keep the [existing module boundaries](API-REFACTORING.md#recommendation).
 - `tyse` selects Go implementations, supplies job services and manages
   diagnostics, resource lifetimes and publication. Its
   [extensions package](../../tyse/internal/extensions/README.md) owns the
-  two implementations and their marker rules.
+  compiled implementations and their marker rules.
 - `tyse-api/compose` checks the extraction, callback inputs and results.
   It exposes the same producer operations for a standalone sequence and
   for a sequence used as an argument.
@@ -678,10 +680,33 @@ the formatter measured both arguments again and returned a stack.
 The existing callback services and host binding covered both trials.
 
 The [C1 assessment](C1-PLAN.md#6-publish-the-example-and-assess-the-api)
-identifies the work for C2, adding this third formatter to TySE's
-compiled selection and document path. The `labelled` marker currently
-runs only in the Go example. C3 can use the application changes to
-review how names, argument checks and callbacks should be registered.
+separates the reusable Go operations from the work of recognizing and
+binding a call in an application.
+
+## C2 — Enable labelled blocks in TySE
+
+Run the [same HTML twice](../../tyse/examples/extensions/README.md#compare-two-labels).
+With no selection, both labels sit above their descriptions. With
+`--extension labelled`, TySE measures each pair independently. At
+360 px the label can use up to 120 px. “Requires” fits alongside
+the description with a 12 px gap. “Operating system” exceeds the
+limit, so the formatter puts the gap below the label instead.
+
+TySE's [formatter](../../tyse/internal/extensions/labelled.go) and
+the [standalone C1 client](../internal/integration/labelled_formatter_test.go)
+implement the same width rule. TySE binds each call to the original
+host and two direct `div` children. Its [retry test](../../tyse/internal/extensions/labelled_retry_test.go)
+shows why the decision belongs to each trial. A row that missed the
+first frame became a stack in the narrower second frame. The
+[PDF checks](../../tyse/internal/typeset/extension_labelled_pdf_test.go)
+found the same placement in manual and verified publication jobs.
+
+**Next review.** The [C2 inventory](C2-PLAN.md#record-for-c3) identifies
+repeated decisions about names, marker rules and callback selection.
+For C3, test whether one private definition per compiled extension can
+express these choices. Leave source identity, prepared arguments and
+callback bindings with each occurrence. The third extension required
+no new operation in `compose` or the engines.
 
 ## Questions to revisit
 

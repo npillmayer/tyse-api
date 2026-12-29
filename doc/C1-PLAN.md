@@ -6,6 +6,8 @@ blocks, the formatter can choose an arrangement from their measured
 typography and make that decision again when the frame changes.
 Try the [runnable example](../compose/README.md#arrange-a-label-and-description)
 or read the [API assessment](#6-publish-the-example-and-assess-the-api).
+The [C2 walkthrough](../../tyse/examples/extensions/README.md#compare-two-labels)
+shows the separate implementation now available in TySE.
 
 The decisive example uses **the same 360 px offer and the same description**.
 “Requires” fits alongside the description. “Operating system” goes above
@@ -36,9 +38,9 @@ callback. Keep marker interpretation, fixtures and tracing separate.
   package guide. Start without production changes. If an operation
   proves impossible, isolate it in a small public-client test and
   record the missing capability before proposing any API change.
-- **C2** will measure the work of adding the extension to TySE. The
-  spelling `labelled` below belongs to this fixture. It is not yet a
-  CLI option. Leave TySE, publication input and PDF delivery unchanged.
+- **[C2](C2-PLAN.md)** measured the work of adding the extension to
+  TySE. During C1, `labelled` belonged only to this fixture. C1 left
+  TySE, publication input and PDF delivery unchanged.
 - **C3** will use that evidence to review registration and invocation.
   Avoid designing a registry or argument schema during this exercise.
 
@@ -544,7 +546,7 @@ matched the [predictions](#expected-trials).
 
 #### What remains for TySE
 
-**C2 should measure the application work.** Put the formatter in
+**Recommendation at the end of C1.** Put the formatter in
 [TySE's internal extensions package](../../tyse/internal/extensions/README.md).
 The Go example lives in test files. Use the existing document path and
 keep the first application example to two ordinary divs.
@@ -554,8 +556,8 @@ keep the first application example to two ordinary divs.
   compiled name. Update CLI help. Reuse the [gap and child checks](../../tyse/internal/extensions/declarations.go)
   while preserving the existing nesting rule for warnings in columns.
 - [Stage the arguments](../../tyse/internal/extensions/admonition.go)
-  as a formatter call. Today only `columns` takes that branch.
-  [Binding](../../tyse/internal/extensions/binding.go) currently assigns
+  as a formatter call. Before C2 only `columns` took that branch and
+  [binding](../../tyse/internal/extensions/binding.go) assigned
   `equalColumns` to every panel. Choose the callback per declaration,
   retain source locations for [forced breaks](../../tyse/internal/extensions/errors.go)
   and keep the existing capability-based trial errors.

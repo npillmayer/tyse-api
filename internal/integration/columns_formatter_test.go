@@ -85,8 +85,27 @@ func (c TwoColumns) Intrinsic(r compose.MeasureRequest) (layout.IntrinsicWidths,
 	return bounds, nil
 }
 
-// Both arrangements lay out the same two intact blocks. Only the formatter
-// deciding the arrangement knows the width to offer each one.
+// A long word can make the finished allocation wider than the CSS block.
+// Advance by the chosen width and keep the original box intact so BoxFits
+// can still see the overflow.
+func layoutBlockAtWidth(services compose.LayoutServices, item compose.Content, width float32) (compose.Box, error) {
+	child, err := services.Layout(item, compose.LayoutRequest{Width: width})
+	if err != nil {
+		return compose.Box{}, err
+	}
+	info, ok := child.Info()
+	if !ok {
+		return compose.Box{}, compose.ErrInvalidExtensionOutput
+	}
+	if info.Width == width {
+		return child, nil
+	}
+	return compose.Compose(compose.CompositionSpec{
+		Width: width, Height: info.Height, Children: []compose.Placement{{Box: child}},
+	})
+}
+
+// Both columns arrangements give the two intact blocks equal widths.
 func layoutColumnChildren(r compose.ComposeRequest, track, gap float32) ([2]compose.Box, error) {
 	if err := checkColumnInputs(r.Items, gap); err != nil {
 		return [2]compose.Box{}, err
@@ -96,20 +115,9 @@ func layoutColumnChildren(r compose.ComposeRequest, track, gap float32) ([2]comp
 	}
 	var children [2]compose.Box
 	for i, item := range r.Items {
-		child, err := r.Services.Layout(item, compose.LayoutRequest{Width: track})
+		child, err := layoutBlockAtWidth(r.Services, item, track)
 		if err != nil {
 			return [2]compose.Box{}, err
-		}
-		// A long word can make the finished allocation wider than the
-		// CSS block. Advance by the track width and keep that allocation
-		// intact so BoxFits can still see the overflow.
-		if info, _ := child.Info(); info.Width != track {
-			child, err = compose.Compose(compose.CompositionSpec{
-				Width: track, Height: info.Height, Children: []compose.Placement{{Box: child}},
-			})
-			if err != nil {
-				return [2]compose.Box{}, err
-			}
 		}
 		children[i] = child
 	}

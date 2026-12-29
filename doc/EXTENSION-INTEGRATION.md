@@ -7,7 +7,7 @@ into a sequence or a formatter arranges it at each trial width. Both
 paths install a checked `content.PreparedInterior` at the original host.
 The host retains its place in the document and its CSS decoration.
 
-**Implemented through [B1.9](#b19--keep-the-article-wrappers).**
+**TySE implements [B1.9](#b19--keep-the-article-wrappers).**
 To try both extensions, [render two articles](../../tyse/examples/extensions/README.md#keep-the-article-wrappers).
 For the underlying Go operations, start with the following examples.
 The [runnable Go example](../compose/admonition_example_test.go) adds a
@@ -16,12 +16,15 @@ The remainder can reflow in a narrower frame. The [columns example](../compose/R
 arranges two prepared blocks at widths chosen during page search.
 The [combined example](../internal/integration/columns_warning_example_test.go)
 passes the whole warning to that formatter.
+The [C1 labelled block](#c1--arrange-a-label-and-description) tests a
+third extension against the Go API alone.
 
 | Extension | Result constructed once per occurrence | What happens when the frame changes |
 | --- | --- | --- |
 | [Admonition](#the-admonition) | A sequence with a generated heading kept together with the first authored paragraph | The fitter wraps the text, respects the keep and can continue later paragraphs in another frame. |
 | [Columns formatter](#the-columns-formatter) | A host binding for two authored blocks, paired with a separate formatter binding | TySE fits two equal tracks in one indivisible row. A separate Go example can switch to a stack. |
 | [Warning in a column](#b17--place-the-admonition-in-a-column) | A checked warning in its original slot beside the second block, with one binding for the panel | Both children reflow from the beginning. The panel moves as a unit. |
+| [Labelled block (Go example)](../compose/README.md#arrange-a-label-and-description) | A formatter binding for an authored label and description | The formatter measures the label and the description at each offer. It can switch between a row and a stack. |
 
 The design combines **declarative composition** for reading order and
 page breaks with **user-defined formatters** for spatial arrangements.
@@ -658,6 +661,27 @@ See the [Go example](../compose/README.md#arrange-authored-blocks-during-page-se
 compare equivalent manual and verified inputs with both stylesheet
 orders. The summaries and PDF bytes agree. The [implementation review](B1.9-PLAN.md#10-review-and-publish-the-contract)
 records the remaining limits.
+
+## C1 — Arrange a label and description
+
+The [runnable example](../compose/README.md#arrange-a-label-and-description)
+changes only the label at 360 px. “Requires” sits beside the description,
+while “Operating system” sits above it. At 540 px the longer label also
+fits beside the description. This choice belongs to the formatter.
+Page search sees one indivisible result and can retry the same content
+in a different frame.
+
+The [wrapped article](C1-PLAN.md#5-paginate-and-replay-a-wrapped-article)
+shows why the choice must be made again during composition. Intrinsic
+measurement at 460 px favoured a row. At the resolved 448 px width
+the formatter measured both arguments again and returned a stack.
+The existing callback services and host binding covered both trials.
+
+The [C1 assessment](C1-PLAN.md#6-publish-the-example-and-assess-the-api)
+identifies the work for C2, adding this third formatter to TySE's
+compiled selection and document path. The `labelled` marker currently
+runs only in the Go example. C3 can use the application changes to
+review how names, argument checks and callbacks should be registered.
 
 ## Questions to revisit
 

@@ -707,8 +707,10 @@ func (p *authoredPart) expectedInk(offset uint64) (string, color.NRGBA) {
 	switch p.role {
 	case "A", "B":
 		return gentiumRegular, color.NRGBA{0x31, 0x59, 0x58, 0xff}
-	case "L", "R":
+	case "L", "R", "description":
 		return gentiumRegular, color.NRGBA{0x25, 0x36, 0x4b, 0xff}
+	case "label":
+		return gentiumBold, color.NRGBA{0x25, 0x36, 0x4b, 0xff}
 	case "H":
 		return gentiumBold, color.NRGBA{0x62, 0x35, 0x08, 0xff}
 	case "P1":

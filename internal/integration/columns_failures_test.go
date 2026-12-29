@@ -19,6 +19,20 @@ func checkColumnFailure(t *testing.T, pair arrangement, err, cause error) {
 	}
 }
 
+// Drain the unused part of a reference trial's outer budget. The cost
+// includes charges from the formatter, its children and any enclosing fit.
+func measuredWork(t *testing.T, ctx context.Context, budget uint64) uint64 {
+	t.Helper()
+	for cost := budget; cost > 0; cost-- {
+		if err := layout.ChargeWork(ctx); errors.Is(err, layout.ErrWorkLimit) {
+			return cost
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return 0
+}
+
 func TestColumnsFailures(t *testing.T) {
 	f := prepareColumns(t)
 	controls := f.direct(t, 200)
@@ -168,15 +182,7 @@ func TestColumnsFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.sources.checkEqualRow(t, row, 412, 12, controls)
-		cost := uint64(budget)
-		for cost > 0 {
-			if err := layout.ChargeWork(ctx); errors.Is(err, layout.ErrWorkLimit) {
-				break
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			cost--
-		}
+		cost := measuredWork(t, ctx, budget)
 		if cost <= 1 {
 			t.Fatalf("expected a shared charge for both children, got %d", cost)
 		}

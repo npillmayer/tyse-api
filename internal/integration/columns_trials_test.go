@@ -64,6 +64,11 @@ type columnLayouts struct {
 	trace *tracedColumns
 }
 
+// A formatter can measure through the layout service during Compose.
+func (s columnLayouts) Intrinsic(item compose.Content, q compose.IntrinsicRequest) (layout.IntrinsicWidths, error) {
+	return columnMeasurements{s.LayoutServices, s.trace}.Intrinsic(item, q)
+}
+
 func (s columnLayouts) Layout(item compose.Content, q compose.LayoutRequest) (compose.Box, error) {
 	s.trace.laidOut = append(s.trace.laidOut, columnRequest{item, q.Width})
 	return s.LayoutServices.Layout(item, q)
@@ -120,6 +125,7 @@ func (f columnsFixture) measureColumns(t *testing.T, e *compose.Execution, pair 
 	}
 	requests := trace.measured[len(before.measured):]
 	if trace.measures != before.measures+1 || trace.layouts != before.layouts ||
+		len(trace.laidOut) != len(before.laidOut) ||
 		!slices.Equal(requests, []columnRequest{{f.args[0], width}, {f.args[1], width}}) {
 		t.Fatalf("intrinsic at %g px: expected one measurement of L then R, got %v", width, requests)
 	}
@@ -156,11 +162,17 @@ func checkColumnSpacer(t *testing.T, gap compose.Box, width, height float32) {
 	}
 }
 
-// Compare the native blocks with direct layouts at the width each was
-// offered, independently of how the formatter placed them around the gap.
 func (s authoredSources) checkColumnChildren(t *testing.T, children []compose.Placement, track float32, controls [2]columnControl) {
 	t.Helper()
+	s.checkBlockPair(t, children, [2]float32{track, track}, controls)
+}
+
+// Compare the native blocks with direct layouts at the width each was
+// offered, independently of how the formatter placed them around the gap.
+func (s authoredSources) checkBlockPair(t *testing.T, children []compose.Placement, tracks [2]float32, controls [2]columnControl) {
+	t.Helper()
 	for i, control := range controls {
+		track := tracks[i]
 		child := children[2*i].Box
 		size, _ := child.Info()
 		if size.Width != track || size.Height != control.block.height {

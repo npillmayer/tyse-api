@@ -41,15 +41,20 @@ func wrappedBlock(t *testing.T, parent compose.Content, slot int) compose.Conten
 	return block
 }
 
+// The two ordinary ancestors leave a six-pixel inset on each side.
+func wrappedArticleHTML(middle string) string {
+	return authoredPrefix + `<main style="padding:2px"><article style="padding:3px;border:1px solid blue">
+  <p style="color:#315958">A</p>
+  ` + middle + `
+  <p style="color:#315958">B</p>
+</article></main></body>`
+}
+
 func openWrappedDocument(t *testing.T) columnsDocument {
 	t.Helper()
 	story := columnsWarningStory(false, false)
 	panel := strings.TrimSuffix(strings.TrimPrefix(story.html, authoredPrefix), "</body>")
-	markup := authoredPrefix + `<main style="padding:2px"><article style="padding:3px;border:1px solid blue">
-  <p style="color:#315958">A</p>
-  ` + authoredWarningSection + "\n" + panel + "\n" + panel + `
-  <p style="color:#315958">B</p>
-</article></main></body>`
+	markup := wrappedArticleHTML(authoredWarningSection + "\n" + panel + "\n" + panel)
 	doc, seen, err := observeAuthored("wrapped.html", markup)
 	if err != nil || len(seen.hosts) != 5 {
 		t.Fatalf("expected a warning and two panel/child pairs: %v", err)

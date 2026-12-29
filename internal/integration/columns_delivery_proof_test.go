@@ -99,11 +99,13 @@ func (f columnHost) outerText(t *testing.T, role string, rect layout.Rect) colum
 // A decoration's position in the walk matters. In particular, B's box
 // is decorated with C, but B's text follows the entire selected interior.
 type columnDecoration struct {
-	source     layout.BoxSourceRef
-	rect       layout.Rect
-	after      int // number of paragraphs already delivered
-	background color.NRGBA
-	edges      layout.BoxEdges
+	source        layout.BoxSourceRef
+	rect          layout.Rect
+	after         int // number of paragraphs already delivered
+	background    color.NRGBA
+	borderColor   color.NRGBA
+	edges         layout.BoxEdges
+	splitWithBody bool // nested wrapper sharing the body's fragment edges
 }
 
 type columnPage struct {
@@ -118,6 +120,7 @@ type columnPage struct {
 // solid border. Their padding and border rectangles differ.
 func (d *columnDecoration) decorate(padding float32) {
 	d.background = color.NRGBA{0xff, 0xf1, 0xcf, 0xff}
+	d.borderColor = color.NRGBA{0xbc, 0x81, 0x2c, 0xff}
 	d.edges.Padding = layout.Edges{Left: padding, Top: padding, Right: padding, Bottom: padding}
 	d.edges.Border = layout.Edges{Left: 1, Top: 1, Right: 1, Bottom: 1}
 }
@@ -185,8 +188,11 @@ func (f columnsFixture) deliveryPage(t *testing.T, sheet columnSheet, order stri
 	return page
 }
 
-func (want columnDecoration) check(t *testing.T, c content.FitContainer, r layout.Rect, after int, first, last bool) {
+func (page columnPage) checkDecoration(t *testing.T, i int, c content.FitContainer, r layout.Rect, after int) {
 	t.Helper()
+	want := page.boxes[i]
+	whole := i != 0 && !want.splitWithBody
+	first, last := whole || page.first, whole || page.last
 	if c.Box.SourceIdentity() != want.source || r != want.rect || after != want.after || c.First != first || c.Last != last || c.Paint.Background != want.background {
 		t.Fatalf("box %d at %+v after %d paragraphs, first=%t last=%t background=%v, want %+v first=%t last=%t", c.Box.SourceIdentity().ID(), r, after, c.First, c.Last, c.Paint.Background, want, first, last)
 	}
@@ -195,8 +201,8 @@ func (want columnDecoration) check(t *testing.T, c content.FitContainer, r layou
 	}
 	if want.edges.Border != (layout.Edges{}) {
 		for _, side := range c.Paint.Borders {
-			if side.Style != "solid" || side.Color != (color.NRGBA{0xbc, 0x81, 0x2c, 0xff}) {
-				t.Fatal("host border", side)
+			if side.Style != "solid" || side.Color != want.borderColor {
+				t.Fatalf("box %d: border %+v, want solid %v", want.source.ID(), side, want.borderColor)
 			}
 		}
 	}
@@ -232,7 +238,7 @@ func (s authoredSources) readColumnPaint(t *testing.T, page *pagelayout.Page, ro
 			if !frameSeen || !ok || i >= len(want.boxes) {
 				t.Fatal("unexpected decoration", i)
 			}
-			want.boxes[i].check(t, c, r, len(out.parts), i != 0 || want.first, i != 0 || want.last)
+			want.checkDecoration(t, i, c, r, len(out.parts))
 			out.boxes = append(out.boxes, authoredBox{info.Source.Path, r, c.First, c.Last, c.Edges, c.Paint})
 			return nil
 		},
@@ -274,7 +280,7 @@ func (s authoredSources) readColumnPaint(t *testing.T, page *pagelayout.Page, ro
 		if !frameSeen || boxes >= len(want.boxes) {
 			t.Fatal("unexpected typography decoration", boxes)
 		}
-		want.boxes[boxes].check(t, c, r, len(draws), boxes != 0 || want.first, boxes != 0 || want.last)
+		want.checkDecoration(t, boxes, c, r, len(draws))
 		boxes++
 		return nil
 	}

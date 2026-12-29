@@ -29,6 +29,14 @@ func columnPolicies() []columnPolicy {
 // wrapper. The formatter's complete result is the wrapper's only child.
 func columnInterior(t *testing.T, box compose.Box, panel layout.BoxSourceRef) compose.Box {
 	t.Helper()
+	info, _ := box.Info()
+	return panelInterior(t, box, panel, layout.Rect{W: info.Width, H: info.Height})
+}
+
+// The CSS frame stays at the requested width. A wider descendant must
+// remain visible in the bounds of all three boxes.
+func panelInterior(t *testing.T, box compose.Box, panel layout.BoxSourceRef, occupied layout.Rect) compose.Box {
+	t.Helper()
 	info, ok := box.Info()
 	if !ok {
 		t.Fatal("missing panel selection")
@@ -46,8 +54,8 @@ func columnInterior(t *testing.T, box compose.Box, panel layout.BoxSourceRef) co
 	inside := onlyChild(wrapper)
 	for _, b := range []compose.Box{box, wrapper, inside} {
 		size, ok := b.Info()
-		if !ok || size.Width != rect.W || size.Height != rect.H || size.AllocationBounds != rect || size.ContentBounds != rect {
-			t.Fatalf("expected panel bounds %+v, got %+v", rect, size)
+		if !ok || size.Width != rect.W || size.Height != rect.H || size.AllocationBounds != occupied || size.ContentBounds != occupied {
+			t.Fatalf("expected panel frame %+v and bounds %+v, got %+v", rect, occupied, size)
 		}
 	}
 	fragment, err := content.BoxFragment(wrapper)

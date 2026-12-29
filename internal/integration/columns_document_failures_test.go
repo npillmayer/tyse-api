@@ -146,15 +146,7 @@ func TestColumnsDocumentFitRetry(t *testing.T) {
 	if all, err := p.fit(ctx, e, q); err != nil || len(all) != 1 {
 		t.Fatal("reference fit", err)
 	}
-	cost := uint64(budget)
-	for cost > 0 {
-		if err := layout.ChargeWork(ctx); errors.Is(err, layout.ErrWorkLimit) {
-			break
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		cost--
-	}
+	cost := measuredWork(t, ctx, budget)
 	if cost <= 1 {
 		t.Fatal("missing document charges")
 	}

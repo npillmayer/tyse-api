@@ -21,7 +21,12 @@ type columnsDocument struct {
 
 func prepareColumnsDocument(t *testing.T, markup string) columnsDocument {
 	t.Helper()
-	doc, seen, err := observeAuthored("columns.html", markup)
+	return prepareObservedDocument(t, "columns.html", markup)
+}
+
+func prepareObservedDocument(t *testing.T, name, markup string) columnsDocument {
+	t.Helper()
+	doc, seen, err := observeAuthored(name, markup)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,9 +91,14 @@ func prepareColumns(t *testing.T) columnsFixture {
 	return prepareColumnsStory(t, authoredColumnsStory())
 }
 
-// Plan the observed source before preparation. Direct trials and page
-// searches borrow the same session, including when A and B surround C.
 func prepareColumnsStory(t *testing.T, story authoredStory) columnsFixture {
+	t.Helper()
+	return prepareBlockPair(t, story, "columns", "L", "R")
+}
+
+// Plan the observed source before preparation. Direct trials and page
+// searches borrow the same session, including when A and B surround the pair.
+func prepareBlockPair(t *testing.T, story authoredStory, name, firstRole, secondRole string) columnsFixture {
 	t.Helper()
 	source, seen, err := observeAuthored(story.name, story.html)
 	if err != nil {
@@ -103,22 +113,22 @@ func prepareColumnsStory(t *testing.T, story authoredStory) columnsFixture {
 	gap, _ := authoredAttribute(host.src, "data-gap")
 	sources := originalAuthoredSources(t, run, story)
 	info, ok := host.block.Info()
-	if marker != "columns" || gap != "12" || len(host.src.Children) != 5 || !ok ||
+	if marker != name || gap != "12" || len(host.src.Children) != 5 || !ok ||
 		info.Preparation != run.prepared.ID() || info.Root.SourceIdentity() != sources.host {
-		t.Fatal("expected the original indented columns host in this preparation")
+		t.Fatalf("expected the original indented %s host in this preparation", name)
 	}
 	args, err := host.arguments()
 	if err != nil {
 		t.Fatal(err)
 	}
-	left := slices.Index(story.roles, "L")
-	if len(args) != 2 || left < 0 || left+1 >= len(story.roles) || story.roles[left+1] != "R" {
-		t.Fatal("expected the two original divs in L, R order")
+	first := slices.Index(story.roles, firstRole)
+	if len(args) != 2 || first < 0 || first+1 >= len(story.roles) || story.roles[first+1] != secondRole {
+		t.Fatalf("expected the two original divs in %s, %s order", firstRole, secondRole)
 	}
 	for i, arg := range args {
-		checkArgumentParagraph(t, run, arg, story.element, groups[left+i], story.text[left+i])
+		checkArgumentParagraph(t, run, arg, story.element, groups[first+i], story.text[first+i])
 	}
-	f := columnsFixture{columnHost{doc, host, sources}, args, groups[left : left+2]}
+	f := columnsFixture{columnHost{doc, host, sources}, args, groups[first : first+2]}
 	f.checkCalls(t, "inspection", columnCalls{preflights: 1, preparations: len(groups), typography: before})
 	return f
 }
@@ -295,6 +305,20 @@ func (f columnsFixture) referenceColumns(t *testing.T, width float32) [2]columnC
 	return pair
 }
 
+// The ordinary HTML host stacks both full-width blocks without a gap.
+// Translate only the copy of the second paragraph, leaving both controls local.
+func (f columnsFixture) checkUnboundPair(t *testing.T, width float32, pair [2]columnControl) {
+	t.Helper()
+	first, second := pair[0].block, pair[1].block
+	want := []columnParagraph{first.parts[0], second.parts[0]}
+	want[1].y = first.height
+	host := f.layout(t, f.host.block, width, 2)
+	if host.width != width || host.height != first.height+second.height || !reflect.DeepEqual(host.parts, want) {
+		t.Fatalf("host at %g px: size %g × %g, %q at y=%g, %q at y=%g, want the two complete blocks in order", width,
+			host.width, host.height, host.parts[0].lines, host.parts[0].y, host.parts[1].lines, host.parts[1].y)
+	}
+}
+
 func TestColumnsControls(t *testing.T) {
 	f := prepareColumns(t)
 	controls := make(map[float32][2]columnControl)
@@ -302,18 +326,8 @@ func TestColumnsControls(t *testing.T) {
 		controls[width] = f.referenceColumns(t, width)
 	}
 
-	// The HTML host still stacks both full-width blocks without a gap.
-	// Translate only the copy of R, leaving the direct controls local.
 	for _, width := range []float32{412, 272} {
-		pair := controls[width]
-		left, right := pair[0].block, pair[1].block
-		want := []columnParagraph{left.parts[0], right.parts[0]}
-		want[1].y = left.height
-		host := f.layout(t, f.host.block, width, 2)
-		if host.width != width || host.height != left.height+right.height || !reflect.DeepEqual(host.parts, want) {
-			t.Fatalf("host at %g px: height %g, L %q at y=%g, R %q at y=%g, want the two complete blocks in order", width,
-				host.height, host.parts[0].lines, host.parts[0].y, host.parts[1].lines, host.parts[1].y)
-		}
+		f.checkUnboundPair(t, width, controls[width])
 	}
 	if again := f.direct(t, 200); !reflect.DeepEqual(again, controls[200]) {
 		t.Fatal("the 200 px controls changed after laying out other widths and the host")

@@ -49,13 +49,17 @@ var (
 	errColumnsChildren = errors.New("columns require two direct div blocks")
 )
 
-// This example accepts decimal integers in CSS pixels. Check the upper
-// bound before converting back because rounding can carry into 2^64.
 func columnsGap(src content.SourceInfo) (float32, error) {
 	name, _ := authoredAttribute(src, "data-tyse")
 	if src.Name != "div" || name != "columns" {
 		return 0, fmt.Errorf("%s: %w", src.Source.Path, errColumnsMarker)
 	}
+	return blockGap(src)
+}
+
+// Both examples use decimal integers in CSS pixels. Check the upper
+// bound before converting back because rounding can carry into 2^64.
+func blockGap(src content.SourceInfo) (float32, error) {
 	raw, _ := authoredAttribute(src, "data-gap")
 	n, err := strconv.ParseUint(raw, 10, 64)
 	if err != nil {
@@ -70,24 +74,35 @@ func columnsGap(src content.SourceInfo) (float32, error) {
 
 type columnsFactory func(gap float32) compose.ContainerFormatter
 
-// Extract from the observed host itself. Root metadata alone cannot
-// distinguish a whole child from a remainder of the same block.
 func declareColumns(h authoredHost, newFormatter columnsFactory) (arrangement, error) {
 	gap, err := columnsGap(h.src)
 	if err != nil {
 		return arrangement{}, err
 	}
-	info, ok := h.block.Info()
-	box, valid := info.Root.Info()
-	if !ok || !valid || info.Preparation != h.prepared.ID() || box.Source != h.src.Source {
-		return arrangement{}, fmt.Errorf("%s: %w", h.src.Source.Path, compose.ErrInvalidContent)
-	}
-	args, err := h.arguments()
+	args, err := h.divPair(errColumnsChildren)
 	if err != nil {
 		return arrangement{}, err
 	}
+	if newFormatter == nil {
+		return arrangement{}, fmt.Errorf("%s: missing columns factory: %w", h.src.Source.Path, layout.ErrInvalidCapability)
+	}
+	return arrange(h.src.Source, "columns", newFormatter(gap), args...)
+}
+
+// Extract from the observed host itself. Root metadata alone cannot
+// distinguish a whole child from a remainder of the same block.
+func (h authoredHost) divPair(shapeErr error) ([]compose.Content, error) {
+	info, ok := h.block.Info()
+	box, valid := info.Root.Info()
+	if !ok || !valid || h.prepared == nil || info.Preparation != h.prepared.ID() || box.Source != h.src.Source {
+		return nil, fmt.Errorf("%s: %w", h.src.Source.Path, compose.ErrInvalidContent)
+	}
+	args, err := h.arguments()
+	if err != nil {
+		return nil, err
+	}
 	if len(args) != 2 {
-		return arrangement{}, fmt.Errorf("%s: %w, got %d", h.src.Source.Path, errColumnsChildren, len(args))
+		return nil, fmt.Errorf("%s: %w, got %d", h.src.Source.Path, shapeErr, len(args))
 	}
 	doc := h.prepared.Document()
 	for _, arg := range args {
@@ -96,28 +111,33 @@ func declareColumns(h authoredHost, newFormatter columnsFactory) (arrangement, e
 		child, _ := item.Root.Info()
 		node, ok := doc.NodeSource(child.Source.NodeID)
 		if !ok || node.Name != "div" {
-			return arrangement{}, fmt.Errorf("%s: %w, got %q at %s", h.src.Source.Path, errColumnsChildren, node.Name, child.Source.Path)
+			return nil, fmt.Errorf("%s: %w, got %q at %s", h.src.Source.Path, shapeErr, node.Name, child.Source.Path)
 		}
 	}
-	if newFormatter == nil {
-		return arrangement{}, fmt.Errorf("%s: missing columns factory: %w", h.src.Source.Path, layout.ErrInvalidCapability)
-	}
-	return arrange(h.src.Source, "columns", newFormatter(gap), args...)
+	return args, nil
 }
 
 // Publish the source-ordered panels only when the entire job is bound.
 func (d columnsDocument) bindColumns(newFormatter columnsFactory) ([]arrangement, *compose.Execution, error) {
+	return d.bindHosts(func(host authoredHost) (arrangement, error) {
+		pair, err := declareColumns(host, newFormatter)
+		if err == nil {
+			err = pair.makePanel()
+		}
+		return pair, err
+	})
+}
+
+// Stage every occurrence before opening a caller-managed execution.
+func (d columnsDocument) bindHosts(declare func(authoredHost) (arrangement, error)) ([]arrangement, *compose.Execution, error) {
 	staged := make([]arrangement, len(d.seen.hosts))
 	for i, src := range d.seen.hosts {
 		host, err := d.seen.preparedHost(d.run, i)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", src.Source.Path, err)
 		}
-		staged[i], err = declareColumns(host, newFormatter)
+		staged[i], err = declare(host)
 		if err != nil {
-			return nil, nil, err
-		}
-		if err := staged[i].makePanel(); err != nil {
 			return nil, nil, err
 		}
 	}

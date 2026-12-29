@@ -383,6 +383,61 @@ Close the executions, then the service and finally the document session.
 [Retained boxes](../internal/integration/columns_replay_test.go) remain
 usable with the borrowed fonts alive. These trials use an idle session.
 
+### Arrange a label and description
+
+At 360 px, “Requires” fits beside its description. Replacing just the
+label with “Operating system” moves the description below it. The
+[Go example](../internal/integration/labelled_example_test.go) uses
+the following fragment and two variants. The `labelled` marker belongs
+to this example. TySE currently accepts `admonition` and `columns`.
+
+```html
+<div data-tyse="labelled" data-gap="12">
+  <div class="label" style="font-weight:700"><p>Requires</p></div>
+  <div class="description"><p>A working installation of Go and access to the application's configuration directory.</p></div>
+</div>
+```
+
+Run from the `tyse-api` root with the sibling checkouts in place. The
+[fixture](../internal/integration/fixtures_test.go) reads Gentium Plus
+[Regular](../../opentype/testdata/fonts/GentiumPlus-R.ttf) and
+[Bold](../../tytui/demo/testdata/tables/fonts/GentiumPlus-Bold.ttf)
+at 20 px with zero margins and no hyphenation.
+
+```sh
+GOWORK=off go test -mod=readonly ./internal/integration -run '^TestLabelledExample$' -count=1 -v
+```
+
+The [host adapter](../internal/integration/labelled_binding_test.go)
+passes the two inner divs in source order and binds `LabelledBlock{Gap: 12}`.
+The [formatter](../internal/integration/labelled_formatter_test.go)
+measures both with `r.Services.Intrinsic`. It gives the label its
+natural width (`MaxContent`) in a row if that width is positive and
+at most one third of the offer. The space left after the label and
+gap must also be positive and cover the description's `MinContent`
+(112.12890625 px here). Otherwise both blocks get the full width
+and the gap runs vertically.
+
+| Offer (px) | Label and weight | Label max (px) | Layout | Description width (px) | Total height (px) |
+| ---: | --- | ---: | --- | ---: | ---: |
+| 360 | Requires 700 | 76.640625 | Row | 271.359375 | 87.890625 |
+| 360 | Operating system 700 | 152.6171875 | Stack | 360 | 99.890625 |
+| 220 | Requires 400 | 71.357421875 | Row | 136.642578125 | 175.78125 |
+| 220 | Requires 700 | 76.640625 | Stack | 220 | 158.484375 |
+| 540 | Operating system 700 | 152.6171875 | Row | 375.3828125 | 58.59375 |
+
+At 220 px the regular label passes the one-third rule. Its description
+wraps to six lines. The bold label exceeds the limit, giving the
+description four full-width lines below it. The row is taller because
+the formatter chooses by width before it lays out either child.
+
+Both arrangements are indivisible. A 540 × 58 px frame falls just
+short of the “Operating system” row. `Execution.Fill` returns the whole
+panel in `Rest()`. Retrying it at 360 × 100 px measures both children
+again and fits the stack. The [document test](../internal/integration/labelled_document_test.go)
+also shows why `Compose` measures afresh at `r.ContentWidth`. Wrapper
+edges can reduce a 460 px measurement offer to 448 px at layout time.
+
 ### Arrange authored blocks during page search
 
 Run the [document example](../internal/integration/columns_document_example_test.go)

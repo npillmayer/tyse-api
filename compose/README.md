@@ -1,21 +1,58 @@
 # compose
 
-Use `compose` to measure, lay out and fill prepared paragraphs or blocks.
-A `Selection` pairs the finished `Box` with the exact remaining `Content`.
-Start with a [prepared document](#host-setup), a [string](#prepare-supplied-text)
-or a [mixed-style paragraph](#prepare-an-existing-paragraph). You can also
-[declare paragraphs for an empty HTML block](#let-a-warning-span-frames)
-before the document is prepared.
+Use `github.com/npillmayer/tyse-api/compose` to turn styled material into
+finished boxes. A `Content` value can be tried at several widths. A
+`Selection` pairs the finished `Box()` with the exact remaining `Content`
+in `Rest()`.
 
-To see these operations in a typesetter, [render TySE's examples](../../tyse/examples/extensions/README.md).
-TySE's [application package](../../tyse/internal/extensions/README.md)
-interprets `data-tyse` and selects `admonition`, `columns` and `labelled`
-per job. In your own application you choose how to recognize a host
-and which Go callbacks to supply.
+[Choose an entry point](#choose-how-content-enters-the-layout) or go to
+[preparation](#preparation), [measurement and fitting](#measurement-and-fitting),
+[callbacks](#scoped-producers-and-formatters), [document bindings](#document-bindings)
+or [custom flow](#custom-block-flow). To run extensions on HTML with
+TySE, see the [typesetter examples](../../tyse/examples/extensions/README.md).
+For the distinction between prepared material and finished geometry,
+see [Content and boxes](../doc/CONTENT-AND-BOXES.md).
 
-```go
-import "github.com/npillmayer/tyse-api/compose"
+## Run a Go example
+
+From the `tyse-api` module root, try the [identity producer](hook_example_test.go).
+It passes a 20 × 10 px box through a callback, closes the execution and
+checks that the result still holds the original box. It needs no fonts
+or layout backend.
+
+```sh
+GOWORK=off go test -mod=readonly ./compose -run '^ExampleExecution_Produce$' -count=1 -v
 ```
+
+The [paragraph and fitting examples](example_test.go) use a
+[test backend](compose_test.go) with ten-pixel ASCII cells. The
+[label and panel example](hook_example_test.go) adds a supplied
+[text request](text_test.go). Run either group without font files.
+
+```sh
+GOWORK=off go test -mod=readonly ./compose -run '^Example(LayoutService_.*|Content_Items|Item_Content)$' -count=1 -v
+GOWORK=off go test -mod=readonly ./compose -run '^ExampleExecution$' -count=1 -v
+```
+
+Use the same test backend to [keep two authored paragraphs together](sequence_example_test.go)
+or [reflow one generated warning](document_example_test.go).
+
+```sh
+GOWORK=off go test -mod=readonly ./compose -run '^Example(Execution_ProduceInterior|Container_DocumentBlock)$' -count=1 -v
+```
+
+The [authored warning](admonition_example_test.go) and
+[generated paragraphs](structure_example_test.go) use the
+[typography backend](warning_example_test.go) with the
+[Gentium Plus fixtures](testdata/proof/README.md#supplied-group-proof).
+
+```sh
+GOWORK=off go test -mod=readonly ./compose -run '^Example(Execution_ProduceInterior_heading|KeepTogether)$' -count=1 -v
+```
+
+Go verifies each example's expected output and reports `PASS`. For
+measurements and page positions in the verbose log, run the
+[integration tests](../internal/integration/README.md#run-the-examples).
 
 ## Choose how content enters the layout
 
@@ -33,1494 +70,557 @@ import "github.com/npillmayer/tyse-api/compose"
 | A warning and a sibling in a two-column panel | [`ProduceSequenceChild` followed by `BindInterior`](#use-the-whole-warning-in-a-column) | The formatter places both complete children in one row. |
 | A queue and rectangles you control | [`flow.BlockFlow`](../flow/README.md) | You try and accept a prefix independently of document pagination. |
 
-## Host setup
+## Preparation
 
-Load and prepare source material with [`content`](../../pagelayout/content/README.md). The host
-constructs the layout service from its matching preparation/session pair and an
-explicit `content.GroupFitter` compatible with those preparation handles:
+### Host setup
+
+[Load the HTML](../../pagelayout/content/README.md#load-and-route-html)
+with `content.Load`. Pass the resulting document and your preparer to
+`content.Prepare`. Keep the returned snapshot and session together.
+
+In [ExampleLayoutService_Fill](example_test.go), `doc` is the loaded
+document, `prepared` and `session` are that pair and `backend` also
+implements `content.GroupFitter`. With the [typography backend](../../pagelayout/preparation/typography/README.md),
+use `typography.FittingAdapter()` as the third argument.
 
 ```go
-service, err := compose.NewLayoutService(prepared, session, fittingBackend)
+defer session.Close()
+service, err := compose.NewLayoutService(prepared, session, backend)
 if err != nil {
-    return err
+	panic(err)
 }
 defer service.Close()
-
-article, err := compose.NewContent(prepared, root)
+article, err := compose.NewContent(prepared, doc.Residual().Root)
 if err != nil {
-    return err
+	panic(err)
 }
 ```
 
-For the [typography adapter](../../pagelayout/preparation/typography/README.md), use
-`typography.FittingAdapter()` as the fitting backend. Font selection, preparation
-and resource ownership remain explicit host responsibilities. `NewContent`
-requires a covered normal-flow block root, such as a channel's first `Box` or
-`prepared.Document().Residual().Root`. Construction performs no layout and needs
-no live session. Empty text can still carry structural or decoration obligations;
-newly constructed whole material is never marked exhausted.
+Choose a covered normal-flow block as the root. Creating `Content` does
+no layout. Close the service before closing the session it borrows.
+For documents with formatter bindings, use the
+[document fitter or paginator](#arrange-authored-blocks-during-page-search)
+to supply the executor during layout.
 
-Close the service and its borrowed preparation session separately. Copies
-of `LayoutService` share closure. Serialize all use, including closure,
-with other uses of shared services.
+### Prepare supplied text
 
-If the scope contains a host bound through `ResolveContainer`, use the
-[document fitter or paginator](#reflow-a-warning-in-a-document). Direct
-`LayoutService` calls have no parameter for the document's formatter executor.
+For a label like “Page 7”, create a text service with
+`compose.NewTextService(preparer, fitter)` using compatible preparation
+and fitting backends. Call `PrepareText` with a `compose.TextRequest`.
+Supply literal UTF-8, one resolved style and a nonblank `Origin.Name`.
+Resolve placeholders yourself before preparation.
 
-## Prepare supplied text
+Use `normal` or `pre` whitespace and normal line height. Configure an
+explicit-marker hyphenator for manual hyphenation. When changing colour,
+set both `Color` and `Foreground`. The [label test](../internal/integration/paint_text_test.go)
+tries widths of 100 and 36 px from one preparation, then uses the wide
+label [under an image](testdata/proof/supplied-text.svg).
 
-Use `NewTextService` for two kinds of input. `PrepareText` takes a concrete
-string and one resolved style. [PrepareGroup](#prepare-an-existing-paragraph)
-takes a complete paragraph with its resolved style and paint spans.
+Keep the text service for measurement, layout and resumption. Closing
+it releases the sessions it created. Keep borrowed fonts available for
+painting.
+
+### Prepare an existing paragraph
+
+Call `PrepareGroup` with one complete, unedited `content.GroupInput`.
+Use `prepared.Input(group)` for the only child of a normal-flow owner,
+even after its original session closes. To author a mixed-style paragraph,
+use [`GroupFromStyledText`](../../pagelayout/preparation/typography/README.md#author-a-paragraph-with-styledtext).
+The paragraph keeps its styles and source ranges. The receiver supplies
+the line width and the owner's decoration is omitted.
+
+[ExampleLayoutService_PrepareGroup](example_test.go) fits `AB` at 20 px
+and resumes with `CDEF` at 40 px. [Compare the three inputs](testdata/proof/README.md#supplied-group-proof)
+to see the same line breaks with real fonts.
+
+## Measurement and fitting
+
+Use finite, nonnegative dimensions in CSS pixels. To choose a width,
+use `Intrinsic`. For a finished result at that width, use `Layout`.
+To find how much fits a bounded rectangle, use `Fill`.
+
+### Measure whole or remaining content
+
+Call `service.Intrinsic` with a context, the content and a
+`compose.IntrinsicRequest`. `Width` is the containing width for resolving
+CSS dimensions. Zero is a definite width. A block's `MinContent` and
+`MaxContent` include its horizontal padding and borders and exclude
+its outer margins. A detached paragraph reports its natural inline widths.
+
+Measure `Rest()` to exclude material already placed.
+[ExampleLayoutService_Intrinsic](example_test.go) measures `AAAA BBB CC`
+at 40 and 110 px. After the first word fits, the remaining bounds are
+30 and 60 px. Measurement leaves the input available.
+
+### Complete layout at a containing width
+
+`service.Layout` takes a context, content and a `compose.LayoutRequest`.
+It finishes the input even when the box overflows. For example, an
+authored width of 300 px can exceed a 200 px offer. Inspect `Box().Info()`
+for the allocation and retained bounds.
+
+In [ExampleLayoutService_Layout](example_test.go), `Fill` takes `ABC`.
+`Layout` finishes `DEFGHI` at 20 px in three lines, 30 px high.
+The same suffix is still available for another trial.
+
+### Fill and carry exact remainders
+
+In [ExampleLayoutService_Fill](example_test.go), the [host setup](#host-setup)
+creates `article` from `ABCDEFG` and provides `service`. The example uses
+`context`, `fmt` and the test's `fragmentText` helper to show the selected
+text. In a renderer keep `selection.Box()` for painting.
 
 ```go
-textService, err := compose.NewTextService(preparationBackend, fittingBackend)
-if err != nil {
-    return err
-}
-defer textService.Close()
-
-style := textstyle.Initial() // github.com/npillmayer/w3c-dom/style/textstyle
-style.Hyphens = "none"
-label, err := textService.PrepareText(ctx, compose.TextRequest{
-    Text: "Page 7",
-    Style: style,
-    Origin: compose.GeneratedOrigin{Name: "folio"},
-})
-if err != nil {
-    return err
-}
-selected, err := textService.Layout(ctx, label, compose.LayoutRequest{Width: 120})
-if err != nil {
-    return err
-}
-labelBox := selected.Box() // ordinary Box for HBox/VBox/Compose and painting
-```
-
-Use a compatible `content.Preparer` and `content.GroupFitter`. For the
-typography adapter, pass the configured backend and `prep.FittingAdapter()`.
-Choose `normal` or `pre` whitespace and normal line height. For manual
-hyphenation configure an explicit-marker hyphenator. When changing the color,
-set both `Color` and `Foreground`.
-
-`PrepareText` treats markup and placeholders literally. Resolve page numbers
-before preparing a label. Supply a nonblank origin name. Ranges refer to
-the original UTF-8 bytes, including any tab expanded to four spaces in `pre`.
-
-Keep the same text service for `Intrinsic`, `Layout` and `Fill`, including
-remainders at other widths. Its `Close` releases the sessions it created.
-You may still inspect and paint finished boxes while keeping the borrowed
-fonts available. See the [label assembly example](testdata/proof/supplied-text.svg).
-
-## Prepare an existing paragraph
-
-Use the same text service when you have a complete `content.GroupInput`.
-To author a new paragraph with multiple styles, use
-[`GroupFromStyledText`](../../pagelayout/preparation/typography/README.md#author-a-paragraph-with-styledtext)
-and pass the result to `textService.PrepareGroup(ctx, input)`.
-You can also reuse an existing input from a prepared snapshot.
-The session that supplied the input may already be closed.
-See the [executable example](example_test.go) for a paragraph resumed at
-twice the initial width.
-
-```go
-input, ok := prepared.Input(group)
-if !ok {
-    return content.ErrInvalidPreparation
-}
-paragraph, err := textService.PrepareGroup(ctx, input)
-if err != nil {
-    return err
-}
-prefix, err := textService.Fill(ctx, paragraph, compose.FillRequest{
-    Width: 160, Height: 60, Policy: compose.MostProgress,
-})
-if err != nil {
-    return err
-}
-if !prefix.Rest().Empty() {
-    // Measure the exact remainder for a wider receiver.
-    widths, err := textService.Intrinsic(ctx, prefix.Rest(), compose.IntrinsicRequest{Width: 240})
-    if err != nil {
-        return err
-    }
-    fmt.Println(widths.MinContent, widths.MaxContent)
+remaining := article
+for _, receiver := range []compose.FillRequest{
+	{Width: 30, Height: 10, Policy: compose.MostProgress},
+	{Width: 20, Height: 20, Policy: compose.MostProgress},
+} {
+	selection, err := service.Fill(context.Background(), remaining, receiver)
+	if err != nil {
+		panic(err)
+	}
+	if !selection.Progress() {
+		break // No fit: the caller chooses another receiver or stops.
+	}
+	fmt.Println(fragmentText(selection))
+	remaining = selection.Rest()
+	if remaining.Empty() {
+		break
+	}
 }
 ```
 
-[`content.PrepareGroup`](../../pagelayout/content/README.md#prepare-one-supplied-paragraph)
-checks the unedited input and prepares just that group. The result is a
-paragraph leaf with its original source or generated origin, mixed styles
-and paint. It uses the receiving width and omits the owner's decoration.
-Choose the only paragraph of a normal-flow owner. Keep table cells,
-inline objects and their interiors, markers and owning events in their
-original document layout.
+![The first region takes ABC. Rest carries DEFG into a narrower region, where DE and FG fill two lines.](../doc/diagrams/fill-remainder.svg)
 
-Each call creates a fresh preparation owned by `textService`. Use that
-service for `Intrinsic`, `Layout` and `Fill`, including exact remainders.
-Preparing the same source again preserves its identity. You can compose disjoint
-fragments, while placing two complete copies still fails the overlap check.
-Each call to `GroupFromStyledText` creates a fresh generated source identity.
+[Graphviz source](../doc/diagrams/fill-remainder.dot)
 
-The [side-by-side example](testdata/proof/supplied-group.svg)
-compares an HTML paragraph, its supplied `GroupInput` and independently authored
-`styled.Text` at two widths and on continuation into a wider receiver.
+Set `Policy` explicitly. `MostProgress` chooses the furthest logical
+endpoint after complete enumeration. An optional `MaxSteps` limits
+fitting work. Zero leaves it uncapped.
+
+| Result | `Progress()` | `Box()` | `Rest()` |
+| --- | --- | --- | --- |
+| Prefix fits | true | Finished prefix | Exact suffix |
+| Input finishes, even at zero height | true | Finished result | Valid exhausted content |
+| Nothing fits | false | Invalid | Original input, available for retry |
+| Input already exhausted | false | Invalid | Same exhausted input |
+| Error or interrupted search | false | Invalid | Invalid |
+
+Check the error first. On success `Rest().Empty()` means the input is
+exhausted. A zero `Content` is invalid and reports `Empty() == false`.
+Keep the originating service for its remainders and their children,
+including untouched siblings. Starting again with `NewContent` replays
+the whole source block.
+
+### Extract and fill a block item
+
+`Content.Items()` lists the immediate items still available. Inspect
+`Item.Info()` for the original ordinal, kind and continuation flag.
+In [ExampleContent_Items](example_test.go), after consuming `A` and the
+first letter of `BCD`, ordinal 1 is continued and ordinal 2 (`E`) is whole.
+
+Call `Item.Content()` on the continued `BlockItem` to fit `CD` independently.
+It stops at the block's own end. The parent still has `CDE`. Repeat the
+same operation on the child's items to descend through wrappers.
+
+### Extract and fill a paragraph item
+
+A `ParagraphItem` represents one inline group. Extract it with
+`Item.Content()` and use `Fill` with the desired line measure. It keeps
+its typography and inline objects. The owner's margins, borders, padding
+and background stay with the block.
+
+[ExampleItem_Content](example_test.go) starts with `ABCD` followed by `E`.
+After `A` fits, the extracted block finishes as `BCD`, its paragraph
+fits `BC` at 20 px, and the parent still has `BCDE`. A paragraph has no
+child items. Test `Empty()` to distinguish exhaustion from an empty
+paragraph awaiting layout.
+
+### Compose finished results
+
+Use `HBox` to align tops, `VBox` to align left edges and `Compose` for
+explicit offsets. Add gaps with `HSpace` and `VSpace`. A native allocation
+already includes its published margins. Preserve them when packing.
+The [text and image proof](testdata/proof/README.md) combines a paragraph
+with an image and a second block.
+
+Disjoint fragments of one source can appear together. Placing two
+trials covering the same source fails with `ErrOverlappingContent`.
+Preparing the same group again preserves its source identity. Spacers
+carry no source claim.
+
+### Inspection, lifetime and errors
+
+Keep `selection.Rest()` to resume. For painting alone, retain just
+`selection.Box()`. A `compose.Box` is a `layout.Box`. Inspect or paint it with
+[`WalkBox`](../../pagelayout/paint/typography/README.md#finished-box-assemblies)
+after closing the services, keeping borrowed fonts and images live.
+Use `SourceIdentity()` to match a detached source to its original.
+
+Serialize access to shared services and backends, including `Close`.
+Closing one copy of a service closes all copies. Use `errors.Is` for
+`context.Canceled` and `layout.ErrFitLimit`. Use `errors.As` for the
+operation and root in `*compose.Error` or the callback capability in
+`*layout.ExtensionError`. Failed trials leave earlier selections usable.
 
 ## Scoped producers and formatters
 
-`Producer` and `Container` are immutable declarations with unique capability
-identities. `NewExecution` binds their callbacks and borrows configured services
-for one application run. There is no global registry. Names are diagnostic:
-two declarations named `"columns"` are distinct. Copies retain their identity.
+Use `NewProducer` to supply content and `NewContainer` to arrange items
+at a width. Create a declaration for each occurrence. Two declarations
+named “columns” are distinct. Bind each declaration to its callback in
+`NewExecution` for the job.
 
-For example, `left` and `right` below are prepared Content values supported by
-`service`. The callback receives fresh inspection slices and temporary services:
+### Return a producer result
 
-```go
-columns, err := compose.NewContainer("columns", left, right)
-if err != nil { return err }
-formatter := compose.FormatterFunc(func(r compose.ComposeRequest) (compose.Box, error) {
-    a, err := r.Services.Layout(r.Items[0], compose.LayoutRequest{Width: r.ContentWidth / 3})
-    if err != nil { return compose.Box{}, err }
-    b, err := r.Services.Layout(r.Items[1], compose.LayoutRequest{Width: r.ContentWidth * 2 / 3})
-    if err != nil { return compose.Box{}, err }
-    return compose.HBox(a, b)
-})
-execution, err := compose.NewExecution(compose.ExecutionConfig{
-    Services: []*compose.LayoutService{service},
-    Formatters: []compose.FormatterBinding{{Container: columns, Callback: formatter}},
-    MaxWork: 10000,
-})
-if err != nil { return err }
-defer execution.Close()
-box, err := execution.Compose(ctx, columns, layout.ContainerRequest{Width: 180})
-if err != nil { return err }
-// Inspect or paint box; no Content or flow register has advanced.
-```
-
-Widths retain ordinary Content semantics: CSS source widths remain authoritative;
-extracted/generated paragraphs use the line measure. A complete formatter may
-return honest overflow; its Box is not a finite-fit certificate. Every required
-input, including an empty paragraph, must occur as an intact complete Box issued
-by a scoped Layout call. A discarded trial is harmless, while omission,
-substitution, foreign output and undeclared duplication fail. Lower-level Box
-assembly cannot bypass the check. Source-less spacers/wrappers remain ordinary
-geometry. This does not derive a parent Selection or exact parent remainder.
-
-For intrinsic sizing, implement `IntrinsicFormatter.Intrinsic(MeasureRequest)`
-on the formatter object. Call `execution.Intrinsic(ctx, columns, request)` before
-using it for auto-width decisions. Without a provider, it returns
-`layout.ErrUnsupportedCapability`. Measurement callbacks receive only
-`MeasurementServices`, with scoped child `Intrinsic` and nested
-`MeasureContainer`; they cannot acquire final-layout services. Bounds must be
-finite with `0 <= MinContent <= MaxContent`. `layout.FixedBoxIntrinsic(box)`
-returns allocation width at both endpoints, preserving overflow in the Box.
-
-Producers receive explicit copied string parameters and admitted Content:
+[ExampleExecution_Produce](hook_example_test.go) admits one fixed
+20 × 10 px box as `input`. Here is its declaration and callback.
 
 ```go
-producer, err := compose.NewProducer("label", nil, map[string]string{"text": "A label"})
-if err != nil { return err }
-callback := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
-    return r.Services.PrepareText(compose.TextRequest{
-        Text: r.Parameters["text"], Style: resolvedStyle,
-        Origin: compose.GeneratedOrigin{Name: "label"},
-    })
+identity, err := compose.NewProducer("identity", []compose.Content{input}, nil)
+if err != nil {
+	panic(err)
+}
+pass := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
+	return r.Inputs[0], nil
 })
-execution, err := compose.NewExecution(compose.ExecutionConfig{
-    TextService: textService,
-    Producers: []compose.ProducerBinding{{Producer: producer, Callback: callback}},
-})
-if err != nil { return err }
-defer execution.Close()
-label, err := execution.Produce(ctx, producer)
-if err != nil { return err }
-// Use label with textService.Intrinsic/Layout/Fill, or declare it as a container child.
 ```
 
-With `Execution.Produce`, a producer may return an admitted input or extracted child scope, prepare a
-paragraph, or call another bound producer through its scoped service.
-With `ExecutionConfig.TextService` configured, a producer holding a complete
-`content.GroupInput` can use `return r.Services.PrepareGroup(input)`. Both
-preparation methods use the invocation's context, work budget and rollback.
-Produced Content records `Producer()` as an immutable capability; ordinary layout
-never regenerates it. Different invocations preserve earlier values. Parameters
-are application data: there is no placeholder syntax, interpolation or page context.
-Production precedes formatting; formatter callbacks receive already prepared
-Content. See the [executable example](hook_example_test.go).
+Register the pair in `ExecutionConfig.Producers` and call
+`execution.Produce` with the context and `identity`. Returning the exact
+input preserves the box, paint and any fixed remainder. This needs no
+layout service. Rewrapping the box creates a different input.
 
-Use `r.Services` during the callback. These services expire when the
-callback returns. Standalone formatters may use the supplied inputs
-or children extracted from them. For [authored arrangements](#arrange-authored-blocks-during-page-search),
-use only the exact items supplied to the callback. Nested dispatch is
-unavailable there. Reentering a reserved service fails. Serialize shared
-services and execution.
+An ordinary producer may also return a prepared input, an extracted
+prepared child, a newly prepared paragraph or a nested producer's result.
+Register matching services in `ExecutionConfig.Services`. Set
+`ExecutionConfig.TextService` for `r.Services.PrepareText` or
+`r.Services.PrepareGroup`. [ExampleExecution](hook_example_test.go)
+turns the parameter “AB” into a label, then lays it out in a 20 × 10 px
+panel. Use `ProduceContent` when the result must be a native
+`content.PreparedInput`. Responsive declarations go to a formatter.
 
-Call `r.Services.Check()` in long loops. Nested calls share cancellation and
-`MaxWork`. Zero means unlimited. Use `LayoutRequest.MaxSteps` to limit an
-individual layout. Return errors promptly. A failed service call aborts the
-invocation even if the callback ignores its error. Inspect the cause with
-`errors.Is` and the capability with `errors.As` and `*layout.ExtensionError`.
+### Format the supplied children
 
-A failed producer releases sessions created during that call. Earlier values
-remain usable. Close `execution` and the borrowed services separately.
+Bind a `ContainerFormatter` in `ExecutionConfig.Formatters`. For a direct
+trial call `execution.Compose` with a context, the container and a
+`layout.ContainerRequest`. The [single-paragraph formatter](document_example_test.go)
+receives a container with one generated paragraph and uses the full
+interior width.
+
+```go
+format := compose.FormatterFunc(func(r compose.ComposeRequest) (compose.Box, error) {
+	return r.Services.Layout(r.Items[0], compose.LayoutRequest{Width: r.ContentWidth})
+})
+```
+
+For several children, try widths as needed. Place one intact result from
+this call for every required item, including empty ones. When formatting
+a CSS host, return an allocation exactly `r.ContentWidth` wide. Keep any
+overflow visible to the fitter.
+
+For `execution.Intrinsic`, implement `IntrinsicFormatter` on the same
+formatter. Its callback can measure children and nested containers.
+Return finite widths with `0 <= MinContent <= MaxContent`. Measurement
+without a provider returns `layout.ErrUnsupportedCapability`.
+
+Use `r.Services` synchronously. They expire on return. Call
+`r.Services.Check()` in long loops. Nested calls share cancellation and
+`MaxWork`. Zero means unlimited. Return errors promptly. A failed
+service call aborts the invocation and failed production releases newly
+created sessions. Close the execution and its borrowed services separately.
+See [callback permissions and return rules](../doc/EXECUTION.md#what-a-callback-can-do).
 
 ### Try two column layouts
 
-Run the [columns example](../internal/integration/columns_example_test.go)
-from the `tyse-api` module root. The fixture uses Gentium Plus from the
-sibling `opentype` checkout. It prepares the two inner divs once.
+Give [the Go formatters](../internal/integration/columns_formatter_test.go)
+two prepared blocks and a 12 px gap. Use `NewContainerContent` and
+`Execution.Fill` to test a bounded region. Run the four examples for
+columns and labels as [integration tests](../internal/integration/README.md#run-the-examples)
+from the module root with the [font fixtures](../internal/integration/README.md#font-fixtures).
 
 ```sh
-go test ./internal/integration -run '^TestColumnsExample$' -count=1 -v
+GOWORK=off go test -mod=readonly ./internal/integration -run '^Test(ColumnsExample|ColumnsDocumentExample|ColumnsWarningExample|LabelledExample)$' -count=1 -v
 ```
 
-```html
-<div data-tyse="columns" data-gap="12">
-    <div><p>Save the original catalogue.</p></div>
-    <div><p>Verify the copy before installing the update.</p></div>
-</div>
-```
+In [`TestColumnsExample`](../internal/integration/columns_example_test.go),
+both policies put two 200 px tracks side by side at 412 px. A 58 px
+height falls just short of the required 58.59375 px. Retry with
+`Rest()` in a 272 × 118 px region.
 
-The application chooses the [Go formatter](../internal/integration/columns_formatter_test.go).
-`TwoColumns` gives each child half the width left after the gap. It packs
-the results with `HBox` and `HSpace`. `AdaptiveColumns` delegates to that
-formatter at 320 px and above. Here is its layout callback.
+| Go formatter | Arrangement at 272 px | Height |
+| --- | --- | ---: |
+| `TwoColumns` | Two 130 px tracks | 117.1875 px |
+| `AdaptiveColumns` | Two full-width blocks stacked below the 320 px threshold | 99.890625 px |
 
-```go
-func (c AdaptiveColumns) Compose(r compose.ComposeRequest) (compose.Box, error) {
-    if !c.stacks(r.ContentWidth) {
-        return TwoColumns{Gap: c.Gap}.Compose(r)
-    }
-    children, err := layoutColumnChildren(r, r.ContentWidth, c.Gap)
-    if err != nil { return compose.Box{}, err }
-    gap, err := compose.VSpace(c.Gap)
-    if err != nil { return compose.Box{}, err }
-    return compose.VBox(children[0], gap, children[1])
-}
-```
-
-Both callbacks use `layoutColumnChildren` to call
-`r.Services.Layout(item, compose.LayoutRequest{Width: track})` once per
-child. The helper keeps overflowing children intact. The adaptive
-`Intrinsic` method uses the same breakpoint. For the stack it takes
-the larger minimum and the larger maximum independently. The gap adds
-only height.
-These types and helpers belong to the example. You can supply your own
-implementation of the [two interfaces](hooks.go).
-
-**Declare once.** The [application helper](../internal/integration/columns_binding_test.go)
-reads the gap and extracts the participating blocks as `left` and `right`.
-Here is the wiring for one occurrence, using the [host service](#host-setup).
-
-```go
-container, err := compose.NewContainer("columns", left, right)
-if err != nil { return err }
-panel, err := compose.NewContainerContent(container, compose.BlockOptions{})
-if err != nil { return err }
-binding := compose.FormatterBinding{Container: container, Callback: TwoColumns{Gap: 12}}
-cfg := compose.ExecutionConfig{
-    Services: []*compose.LayoutService{service},
-    Formatters: []compose.FormatterBinding{binding},
-}
-equal, err := compose.NewExecution(cfg)
-if err != nil { return err }
-defer equal.Close()
-
-cfg.Formatters[0].Callback = AdaptiveColumns{Gap: 12}
-adaptive, err := compose.NewExecution(cfg)
-if err != nil { return err }
-defer adaptive.Close()
-```
-
-`NewExecution` copies the bindings. Changing the configuration leaves the
-first execution intact. The panel retains the ordered children and the
-capability. For [two occurrences](../internal/integration/columns_occurrences_test.go),
-create a fresh container for each marker and collect both bindings in
-one configuration. Publish the panels only after all bindings succeed.
-
-**Try each width.** Use the executions serially. Direct trials take the
-container and leave the input unchanged. `Fill` takes the panel and
-checks the complete wrapped result against the available rectangle.
-
-```go
-for _, e := range []*compose.Execution{equal, adaptive} {
-    for _, width := range []float32{412, 272, 412} {
-        q := layout.ContainerRequest{Width: width}
-        bounds, err := e.Intrinsic(ctx, container, q)
-        if err != nil { return err }
-        box, err := e.Compose(ctx, container, q)
-        if err != nil { return err }
-        info, _ := box.Info()
-        fmt.Println(bounds, info.Width, info.Height)
-    }
-    miss, err := e.Fill(ctx, panel, compose.FillRequest{
-        Width: 412, Height: 58, Policy: compose.MostProgress,
-    })
-    if err != nil { return err }
-    if miss.Progress() || miss.Rest() != panel { return errors.New("expected deferral") }
-    retry, err := e.Fill(ctx, miss.Rest(), compose.FillRequest{
-        Width: 272, Height: 118, Policy: compose.MostProgress,
-    })
-    if err != nil { return err }
-    if !retry.Progress() || !retry.Rest().Empty() { return errors.New("expected a whole panel") }
-}
-```
-
-| Formatter | Offered width | Width per child | Right child origin | Height |
-| --- | ---: | ---: | ---: | ---: |
-| Both | 412 px | 200 px | (212, 0) | 58.59375 px |
-| Equal | 272 px | 130 px | (142, 0) | 117.1875 px |
-| Adaptive | 272 px | 272 px | (0, 41.296875) | 99.890625 px |
-
-Both runs return to the same wide row. It needs slightly more than 58 px,
-so both retries use the original panel. Across the two runs, one preflight
-and two group preparations serve 12 child measurements and 20 child fits.
-Each finite attempt lays out both children, including the deferred trial.
-
-Close the executions, then the service and finally the document session.
-[Retained boxes](../internal/integration/columns_replay_test.go) remain
-usable with the borrowed fonts alive. These trials use an idle session.
+[TySE's `--extension columns`](../../tyse/internal/extensions/README.md#columns)
+always uses equal tracks. The adaptive policy is an example for Go clients.
 
 ### Arrange a label and description
 
-At 360 px, “Requires” fits beside its description. Replacing just the
-label with “Operating system” moves the description below it. The
-[standalone Go example](../internal/integration/labelled_example_test.go)
-from C1 uses the following fragment and two variants. It supplies
-its own marker checks and formatter using the public Go API.
+[`LabelledBlock`](../internal/integration/labelled_formatter_test.go)
+measures both children at each offer. Use a row if the label's
+`MaxContent` is positive and at most one third of the width, and the space
+left after the label and gap is positive and at least the description's
+`MinContent`. Otherwise stack two full-width blocks.
 
-```html
-<div data-tyse="labelled" data-gap="12">
-  <div class="label" style="font-weight:700"><p>Requires</p></div>
-  <div class="description"><p>A working installation of Go and access to the application's configuration directory.</p></div>
-</div>
-```
+In [`TestLabelledExample`](../internal/integration/labelled_example_test.go),
+at 360 px the bold label “Requires” fits beside its description while
+“Operating system” goes above it. A 540 × 58 px trial defers the whole
+long-label row. At 360 × 100 px the stack fits. See also
+[the TySE walkthrough](../../tyse/examples/extensions/README.md#compare-two-labels).
 
-Run from the `tyse-api` root with the sibling checkouts in place. The
-[fixture](../internal/integration/fixtures_test.go) reads Gentium Plus
-[Regular](../../opentype/testdata/fonts/GentiumPlus-R.ttf) and
-[Bold](../../tytui/demo/testdata/tables/fonts/GentiumPlus-Bold.ttf)
-at 20 px with zero margins and no hyphenation.
+## Document bindings
 
-```sh
-GOWORK=off go test -mod=readonly ./internal/integration -run '^TestLabelledExample$' -count=1 -v
-```
+For a host with authored children, preserve the HTML and bind a prepared
+interior. For an [empty static host](#place-a-box-in-a-document), supply
+its content during loading. In both cases the host keeps its CSS wrapper
+and its position in reading order. Deliver the selected sequence with
+`Shipout` and [`paint.WalkPage`](../internal/integration/columns_document_example_test.go).
 
-The [host adapter](../internal/integration/labelled_binding_test.go)
-passes the two inner divs in source order and binds `LabelledBlock{Gap: 12}`.
-The [formatter](../internal/integration/labelled_formatter_test.go)
-measures both with `r.Services.Intrinsic`. It gives the label its
-natural width (`MaxContent`) in a row if that width is positive and
-at most one third of the offer. The space left after the label and
-gap must also be positive and cover the description's `MinContent`
-(112.12890625 px here). Otherwise both blocks get the full width
-and the gap runs vertically.
+### Find an authored host
 
-| Offer (px) | Label and weight | Label max (px) | Layout | Description width (px) | Total height (px) |
-| ---: | --- | ---: | --- | ---: | ---: |
-| 360 | Requires 700 | 76.640625 | Row | 271.359375 | 87.890625 |
-| 360 | Operating system 700 | 152.6171875 | Stack | 360 | 99.890625 |
-| 220 | Requires 400 | 71.357421875 | Row | 136.642578125 | 175.78125 |
-| 220 | Requires 700 | 76.640625 | Stack | 220 | 158.484375 |
-| 540 | Operating system 700 | 152.6171875 | Row | 375.3828125 | 58.59375 |
+1. Observe marked elements in `content.LoadOptions.ResolveBox` and return
+   `layout.Box{}, false, nil` to leave the markup intact. Your application
+   chooses the markers. See [TySE's rules](../../tyse/internal/extensions/README.md#mark-a-block)
+   for `data-tyse`.
+2. Plan the document. Declare any [headings](#keep-a-prepared-heading-with-the-first-paragraph)
+   before preparation. Prepare once and start at the residual root.
+3. Follow `Content.Items()` and `Item.Content()` to the whole host.
+   Extract all its direct participating blocks once from that same handle,
+   in source order. The [wrapped article](../internal/integration/wrapped_article_test.go)
+   walks through `main` and `article`. Keep identical occurrences separate.
 
-At 220 px the regular label passes the one-third rule. Its description
-wraps to six lines. The bold label exceeds the limit, giving the
-description four full-width lines below it. The row is taller because
-the formatter chooses by width before it lays out either child.
+### Return the authored paragraphs
 
-Both arrangements are indivisible. A 540 × 58 px frame falls just
-short of the “Operating system” row. `Execution.Fill` returns the whole
-panel in `Rest()`. Retrying it at 360 × 100 px measures both children
-again and fits the stack. The [document test](../internal/integration/labelled_document_test.go)
-also shows why `Compose` measures afresh at `r.ContentWidth`. Wrapper
-edges can reduce a 460 px measurement offer to 448 px at layout time.
-
-**In TySE**, run the [C2 walkthrough](../../tyse/examples/extensions/README.md#compare-two-labels)
-with `--extension labelled`. TySE ships its own [formatter](../../tyse/internal/extensions/labelled.go)
-and [marker rules](../../tyse/internal/extensions/README.md#labelled).
-Each marked `div` takes two direct `div` children and a required
-`data-gap` in whole CSS pixels. One flag enables every occurrence.
-The [integration review](../doc/C2-PLAN.md#record-for-c3) explains
-which decisions belong to TySE. Neither implementation adds a
-label-specific operation to `compose`.
-
-### Arrange authored blocks during page search
-
-Run the [document example](../internal/integration/columns_document_example_test.go)
-from `tyse-api`. It uses the same HTML twice, with a 12 px gap on
-the first host and a 20 px gap on the second.
-
-```sh
-go test ./internal/integration -run '^TestColumnsDocumentExample$' -count=1 -v
-```
-
-Choose the operation by what the HTML already contains.
-
-| Input and desired result | When to bind | What stays live during search |
-| --- | --- | --- |
-| An authored sequence with possible breaks, keeps or a prepared heading | [`Execution.ProduceInterior`](#return-the-authored-paragraphs) after preparation | The document session. The producer has finished. |
-| An empty element that displays independently generated paragraphs as one unit | [`Container.DocumentBlock`](#reflow-a-warning-in-a-document) in `ResolveContainer` during loading | The document session, formatter execution and separate text service. |
-| An authored block whose children move together in a row or stack | [`Container.BindInterior`](interior.go) after preparation | The document session and formatter execution. The parent fitter provides child access. |
-| An authored child with a heading or keeps inside that row | [`Execution.ProduceSequenceChild`](#use-the-whole-warning-in-a-column) before binding the parent | The same session and formatter execution. The producer has finished. |
-
-**Keep the original host.** Record marked elements in `ResolveBox` and
-return a zero box, `false` and `nil` to leave the HTML intact. Plan and
-prepare the document once. Start with `compose.NewContent(prepared, doc.Residual().Root)`.
-The [two-panel example](../internal/integration/columns_document_example_test.go)
-finds both hosts among the root items. The [wrapped article](../internal/integration/wrapped_article_test.go)
-follows `Content.Items()` and `Item.Content()` through `main` and `article`
-to the observed hosts. Keep each whole host and extract **all** participating
-block items from that same handle, once and in source order. The
-[marker checks](../internal/integration/columns_binding_test.go) require
-two divs and parse the gap. These are application choices.
-
-**Decide which hosts belong in the batch.** The source parent describes
-the HTML. `ParagraphPrefix.Parent` records a panel's claim to a direct
-child. For the [article example](../internal/integration/wrapped_article_test.go)
-use the following rules.
-
-| Warning location | Prefix parent | Producer operation | Entry in `cfg.Interiors` |
-| --- | --- | --- | --- |
-| Inside an ordinary article | Zero | `ProduceInterior` | Warning |
-| Directly inside a panel in the article | Panel source | `ProduceSequenceChild` | Panel only |
-
-Submit both entries together when the article contains both examples.
-The [supported path](../../pagelayout/content/README.md#bind-an-authored-interior)
-requires one matching normalized slot per authored step. Ordinary
-ancestors can be shared. Overlapping document bindings fail in either
-order. Keep the warning returned by the child producer in its exact
-slot, even if another warning has the same text and styles.
-
-For each `host`, use `host.Items()` and `Item.Content()` to stage a
-checked interior and a formatter binding. Here `interiors` is a slice of
-`content.PreparedInterior` and `bindings` a slice of `compose.FormatterBinding`.
-
-```go
-items, err := host.Items()
-if err != nil { return err }
-if len(items) != 2 { return errors.New("expected two column blocks") }
-children := make([]compose.Content, len(items))
-for i, item := range items {
-    children[i], err = item.Content()
-    if err != nil { return err }
-}
-container, err := compose.NewContainer("columns", children...)
-if err != nil { return err }
-interior, err := container.BindInterior(host)
-if err != nil { return err }
-interiors = append(interiors, interior)
-bindings = append(bindings, compose.FormatterBinding{
-    Container: container, Callback: TwoColumns{Gap: gap},
-})
-```
-
-Use a new container for each occurrence, even when both names and
-texts match. Its capability connects the original host to the callback.
-The host already supplies the CSS wrapper. Reserve `NewContainerContent`
-for a standalone panel. Discard the batch if any declaration fails.
-
-**Run the formatter inside page search.** Start with a
-[pagination configuration](../../pagelayout/README.md#paginate-and-deliver-a-document)
-for the prepared document, its session, backend and template catalog.
-The example's eligibility function permits just the wide template on
-page 1 and the narrow one on page 2.
-
-```go
-execution, err := compose.NewExecution(compose.ExecutionConfig{Formatters: bindings})
-if err != nil { return err }
-defer execution.Close()
-cfg.Interiors, cfg.Containers = interiors, execution
-run, err := pagelayout.NewPagination(cfg)
-if err != nil { return err }
-result, err := run.Paginate(ctx, run.InitialState())
-if err != nil { return err }
-if !result.Complete() { return errors.New("incomplete pagination") }
-```
-
-Keep the execution live through the last search. Omit a layout service
-borrowing the document session from `ExecutionConfig.Services`. The
-parent fitter already holds that session. Registering such a service
-causes `content.ErrSessionBusy`. Inside the formatter use `r.Services`
-with the exact `r.Items` from this call. Each child may be tried at
-several widths. Place one complete result from this call for each child,
-including empty blocks. Services expire on return. See the [native
-profile](../../pagelayout/content/README.md#arrange-the-original-child-blocks)
-for supported subtrees and restrictions.
-
-| Main frame | Selected host | Gap | Track width | Height | Right paragraph on page |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 412 × 87 px | First | 12 | 200 | 58.59375 | (225, 23) |
-| 272 × 118 px | Second | 20 | 126 | 117.1875 | (159, 23) |
-
-Both frames start at (13, 23) CSS px. The second host's 196 px tracks
-on page 1 would need another 58.59375 px. The formatter runs again
-on page 2 and wraps the same children into three and four lines.
-The two attempts made one formatter call for the first host and two
-for the second. The default total loss was 2,106,608 units. Counts and
-loss are observations for this fixture.
-
-**Deliver the selection.** Return each completed span's `Selected()`
-sequence from the function that owns the execution. After it closes,
-close any separate direct layout service and then the document session.
-Keep borrowed fonts available. Call
-[`Sequence.Shipout`](../../pagelayout/README.md#render-selected-pages)
-on each selection and [`paint.WalkPage`](../../pagelayout/paint/README.md#order-and-placement)
-on each delivered page. The walker visits each chosen child once.
-The [delivery tests](../internal/integration/columns_delivery_test.go)
-also compare glyph positions for both formatters after closure.
-
-## Return the authored paragraphs
-
-Suppose a warning already contains three paragraphs, including a bold filename.
-Use the scoped `Keep` operation to keep the first two together while
-preserving their text, inline styles and source ranges. For an empty
-section that needs new paragraphs, use [`compose.KeepTogether`](#let-a-warning-span-frames)
-with unprepared paragraph declarations during loading.
-
-Load the authored warning as ordinary HTML. An application can record the section in
-`ResolveBox` by returning an empty box, `false` and `nil`. Plan and prepare the
-document once. Find the section by its source in the residual main tree and
-retain its whole block as `host`. The [Go fixture](../internal/integration/authored_sequence_test.go)
-shows the full path from marker to selected pages.
-
-Use the document's [layout service](#host-setup). The section can sit
-below [ordinary wrappers](../../pagelayout/content/README.md#bind-an-authored-interior)
-in the residual main tree. For a standalone warning inside an article,
-leave `content.ParagraphPrefix.Parent` unset. Extract the whole paragraph
-blocks once from the section. Each occurrence gets its own producer,
-even when two warnings have identical text.
-
-```go
-items, err := host.Items()
-if err != nil { return err }
-args := make([]compose.Content, len(items))
-for i, item := range items {
-    args[i], err = item.Content()
-    if err != nil { return err }
-}
-producer, err := compose.NewProducer("admonition", args, map[string]string{"title": "Warning"})
-if err != nil { return err }
-callback := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
-    s, ok := r.Services.(interface {
-        Sequence(...compose.Content) (compose.Content, error)
-    })
-    if !ok { return compose.Content{}, errors.New("sequence service unavailable") }
-    return s.Sequence(r.Inputs...)
-})
-execution, err := compose.NewExecution(compose.ExecutionConfig{
-    Services: []*compose.LayoutService{service},
-    Producers: []compose.ProducerBinding{{Producer: producer, Callback: callback}},
-})
-if err != nil { return err }
-interior, err := execution.ProduceInterior(ctx, host, producer)
-if err := errors.Join(err, execution.Close(), service.Close()); err != nil { return err }
-cfg.Interiors = []content.PreparedInterior{interior}
-```
-
-Here `cfg` is the application's [pagination configuration](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow)
-for that same document and preparation. Keep the document session open for
-page selection. For several markers, collect all bindings before assigning
-`cfg.Interiors`. Discard the set if any invocation fails. An empty slice
-selects ordinary HTML.
-
-To keep the warning's first two paragraphs together, replace the callback
-above with this one. The third paragraph can still split across frames.
+To keep “Save” and “Verify” together and allow a break before “Store”,
+pass the three original blocks to `NewProducer`. In
+[ExampleExecution_ProduceInterior](sequence_example_test.go), the callback
+obtains `Keep` and `Sequence` from the request's temporary services.
+The excerpt uses `errors` and `compose`.
 
 ```go
 callback := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
-    s, ok := r.Services.(interface {
-        Sequence(...compose.Content) (compose.Content, error)
-        Keep(...compose.Content) (compose.Content, error)
-    })
-    if !ok || len(r.Inputs) != 3 {
-        return compose.Content{}, errors.New("expected three warning paragraphs and keep support")
-    }
-    opening, err := s.Keep(r.Inputs[0], r.Inputs[1])
-    if err != nil { return compose.Content{}, err }
-    return s.Sequence(opening, r.Inputs[2])
+	s, ok := r.Services.(interface {
+		Sequence(...compose.Content) (compose.Content, error)
+		Keep(...compose.Content) (compose.Content, error)
+	})
+	if !ok || len(r.Inputs) != 3 {
+		return compose.Content{}, errors.New("expected three warning paragraphs and keep support")
+	}
+	opening, err := s.Keep(r.Inputs[0], r.Inputs[1])
+	if err != nil {
+		return compose.Content{}, err
+	}
+	return s.Sequence(opening, r.Inputs[2])
 })
 ```
 
-Both `ProduceInterior` and `ProduceSequenceChild` offer these methods.
-Each call charges one unit of work. The producer groups blocks before
-it knows the frame size.
-Each paragraph still wraps at the receiving width. In the following
-shorthand, P1, P2 and P3 stand for the three issued blocks.
+Bind the callback and document service. Call `execution.ProduceInterior`
+with the context, host and producer. Put the resulting
+`content.PreparedInterior` in `pagelayout.PaginationConfig.Interiors`.
+The producer execution and layout service may now close. Keep the
+document session open through fitting.
 
-| Declaration | Where the fitter can end a fragment inside the section |
-| --- | --- |
-| `Sequence(P1, P2, P3)` | At ordinary line and paragraph breaks |
-| `Sequence(Keep(P1), Keep(P2), P3)` | Between the two singletons, after P2 or inside P3 |
-| `Sequence(Keep(P1, P2), P3)` | After P2 or inside P3 |
-| `Keep(Keep(P1), Keep(P2), P3)` | None. The entire section must fit together. |
+`Keep` protects all lines of the group. `Sequence` preserves existing
+keeps and allows ordinary breaks elsewhere. Return every supplied
+block exactly once in order. Within this callback, use the issued values.
+Re-extracting blocks, preparing more text and calling other producers
+are unsupported.
 
-`Sequence` preserves the keeps of its groups. An enclosing `Keep` covers
-every line of all its members and removes any break between inner keeps.
-See the [grouping tests](sequence_keep_test.go) for nested examples.
-
-Run the [Go example](sequence_example_test.go) from `tyse-api`. It uses
-the package's [fixed-cell test backend](compose_test.go). At 20 px of
-height the opening cannot fit. At 30 px the fitter offers the first two
-paragraphs together. At 40 px it also offers all three.
-
-```sh
-go test ./compose -run '^ExampleExecution_ProduceInterior$' -count=1 -v
-```
-
-The result must contain every issued block exactly once in order, including
-empty paragraphs. A fresh extraction, a foreign block or a group saved from a
-previous call fails with `ErrUnadmittedContent`. Empty groups, duplication
-and reordering fail with `ErrInvalidExtensionOutput`. Text preparation
-and nested producer calls are unavailable here. The title is just a
-parameter in this example.
-
-Use `errors.As` with `*compose.Error` for the host and
-`*layout.ExtensionError` for the producer capability. The declaration
-remains inspectable via `Content.Items` after the callback.
-Passing a group to `Sequence` carries its keeps. Extracting an individual
-item returns its original block handle. The group has no independent
-layout root. The [native binding](../../pagelayout/content/README.md#bind-an-authored-interior)
-keeps the original paragraph owners and styles. The paginator chooses
-among legal prefixes. The resulting `pagelayout.Sequence` holds the
-selected pages of a span.
-
-A forced page break before P2 conflicts with a keep covering P1 and P2.
-[`NewPagination`](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow)
-rejects the combination before search. A short frame can instead defer
-the opening intact, including the section's top edge. If no template
-can take it, exhaustive search returns `SearchInfeasible`. See the
-[real-font results](../doc/B1.3-PLAN.md#real-warning) for two widths.
+At 50 px wide, “Verify” wraps. The example offers no prefix at 20 px
+high, two paragraphs at 30 px, and a choice of two or three at 40 px.
+[Check the page breaks with real fonts](../internal/integration/authored_keep_pages_test.go).
 
 ### Keep a prepared heading with the first paragraph
 
-The [runnable admonition](admonition_example_test.go) adds “Warning”
-above three existing paragraphs. The first includes a bold filename.
-Run it from the `tyse-api` root with the sibling checkouts providing
-[Gentium Plus Regular](../../opentype/testdata/fonts/GentiumPlus-R.ttf)
-and [Bold](../../tytui/demo/testdata/tables/fonts/GentiumPlus-Bold.ttf).
+In [ExampleExecution_ProduceInterior_heading](admonition_example_test.go)
+the application reads “Warning” from `data-title`. Copy the section's
+text style, set weight 700 and declare a
+[`content.ParagraphPrefix`](../../pagelayout/content/README.md#prepare-a-paragraph-for-an-authored-section).
+Set `Host` to the section source and leave `Parent` zero for a standalone
+warning. Call `content.PrepareWithPrefixes` so the heading and body share
+one session.
 
-```sh
-go test ./compose -run '^ExampleExecution_ProduceInterior_heading$' -count=1 -v
-```
-
-1. **During loading**, observe `<section data-tyse="admonition" data-title="Warning">`
-   in `ResolveBox`. Return `layout.Box{}, false, nil` to keep the authored
-   children. Plan the ordinary document.
-2. **Before preparation**, [declare a paragraph prefix](../../pagelayout/content/README.md#prepare-a-paragraph-for-an-authored-section)
-   using the decoded title and a copy of the section's text style with
-   weight 700. Call `content.PrepareWithPrefixes` once. The document
-   session owns the heading and the body.
-3. **During production**, give the producer just the three original blocks
-   from `host.Items()`. Its scoped `Prefix` method retrieves the prepared
-   heading. The `title` parameter is a string. Only the document
-   preparation can supply the associated block.
-
-In the [producer](../internal/integration/admonition_sequence_test.go),
-add `Prefix() (compose.Content, error)` to the scoped interface alongside
-`Sequence` and `Keep`. Replace the grouping in the callback with these lines.
+Give the producer only the original paragraph blocks. Add
+`Prefix() (compose.Content, error)` to the callback's service assertion.
+Retrieve the prepared heading and keep it with at least the first block.
+The example's `s` is the checked service and `r` is the request for three
+paragraphs.
 
 ```go
 h, err := s.Prefix()
-if err != nil { return compose.Content{}, err }
+if err != nil {
+	return compose.Content{}, err
+}
 opening, err := s.Keep(h, r.Inputs[0])
-if err != nil { return compose.Content{}, err }
+if err != nil {
+	return compose.Content{}, err
+}
 return s.Sequence(opening, r.Inputs[1], r.Inputs[2])
 ```
 
-The result has four blocks. The heading and first paragraph move together.
-The second paragraph can split across frames. Every binding for this host
-must include its prepared heading exactly once at the start, kept with at
-least the first paragraph.
+Reuse the same binding for both searches. The example counts lines
+across three pages. It reports `[1 5 7]` at a final width of 272 px and
+`[1 5 4]` at 412 px. [Check the delivered paragraphs](../internal/integration/admonition_delivery_test.go).
 
-Producer entry and these three calls cost four units of work. Each extra
-lookup costs one unit and returns the same handle within the call. A new
-call issues a fresh handle. Calling `Prefix` on a host without a declared
-prefix fails with `layout.ErrUnsupportedCapability` and aborts the binding.
+### Arrange authored blocks during page search
 
-Close the producer execution and the layout service that borrowed the
-document session. Install the binding in [`PaginationConfig.Interiors`](../../pagelayout/doc/API.md#authored-paragraphs-in-document-flow).
-Keep the session open through both searches. The [shared example helpers](warning_example_test.go)
-extract the arguments, load the fonts, select the pages and count lines
-during glyph playback. After closing the session, keep the borrowed fonts
-alive for playback. The original title remains available through
-[`prepared.GeneratedText`](../../pagelayout/content/README.md#inspect-a-prepared-heading).
+[`TestColumnsDocumentExample`](../internal/integration/columns_document_example_test.go)
+uses two marked hosts with identical text and different gaps. The
+[application checks](../internal/integration/columns_binding_test.go)
+require two direct `div` blocks per host and read `data-gap`.
 
-| Last frame width | Lines on pages 1, 2 and 3 | Default loss |
-| ---: | --- | ---: |
-| 272 px | 1, 5, 7 | 3,456,391 |
-| 412 px | 1, 5, 4 | 3,456,391 |
+1. Pass the original children to `NewContainer`. Call `BindInterior`
+   on the container with the exact host used for extraction. Stage one
+   interior and one `FormatterBinding` per occurrence. Bound subtrees may
+   share ancestors but must be disjoint.
+2. Put the interiors in `PaginationConfig.Interiors`. Bind the formatters
+   in `NewExecution` and set `PaginationConfig.Containers` to that execution.
+   Keep it live through the last search.
+3. The document fitter lends access to authored children. Use the exact
+   `r.Items` and scoped services. Leave services using the active document
+   session out of `ExecutionConfig.Services` to avoid `content.ErrSessionBusy`.
+4. [Paginate the document](../../pagelayout/README.md#paginate-and-deliver-a-document).
+   Check completion before delivering the selected pages. The whole row
+   can move to another page and be tried again at its new width.
 
-Page 1 contains only the paragraph before the warning. Page 2 starts
-with the heading and ends at byte 88 of the second body paragraph.
-The [reference comparison](../doc/B1.4-PLAN.md#three-frames-with-real-fonts)
-shows the exact lines that follow at each width.
+At a frame origin of (13, 23), the 412 px page with a 12 px gap places
+the paragraphs at x = 13 and 225. The 272 px page with a 20 px gap
+places them at x = 13 and 159.
 
-## Fill a warning inside a panel
+### Fill a warning inside a panel
 
-Suppose the warning section is a direct child of a panel. The panel
-itself can sit inside an article. Only the panel gets a document binding.
-Use [`Execution.ProduceSequenceChild`](execution.go) to get a reusable
-`Content` value for the section. The [same admonition producer](../internal/integration/admonition_sequence_test.go)
-can declare the heading and keep before it knows the available space.
+For a warning directly inside a panel, set the heading's `Parent` to
+the panel source. Extract the section from that panel and its arguments
+from that section. Call `Execution.ProduceSequenceChild` to get reusable
+`Content`. Rebuilding the section with `NewContent` loses its panel slot.
 
-1. When preparing the heading, set `content.ParagraphPrefix.Parent` to
-   the panel's source and `Host` to the section's source.
-2. Extract `section` from the whole panel with `Item.Content()`. Use
-   that exact `section` to [extract the producer's three arguments](#return-the-authored-paragraphs).
-   Rebuilding the section with `NewContent` loses its parent and slot.
-3. Register the producer and the document service as above. Close the
-   producer execution after the call. Keep the service and its session
-   open for fitting.
-
-```go
-warning, err := execution.ProduceSequenceChild(ctx, section, producer)
-if err := errors.Join(err, execution.Close()); err != nil { return err }
-first, err := service.Fill(ctx, warning, compose.FillRequest{
-    Width: 412, Height: 170, Policy: compose.MostProgress,
-})
-if err != nil { return err }
-if !first.Progress() || first.Rest().Empty() { return errors.New("expected a partial warning") }
-last, err := service.Fill(ctx, first.Rest(), compose.FillRequest{
-    Width: 272, Height: 260, Policy: compose.MostProgress,
-})
-if err != nil { return err }
-if !last.Rest().Empty() { return errors.New("expected the rest to fit") }
-top, _ := first.Box().Info()
-bottom, _ := last.Box().Info()
-fmt.Println(top.Height, bottom.Height) // 163.484375 163.484375
-```
-
-`section.Items()` still lists the three authored blocks. `warning.Items()`
-starts with the prepared heading and returns all four blocks in order.
-Extracting a whole item returns its original handle. The [checked child](sequence_child_test.go)
-keeps the section's root and records the producer in `warning.Producer()`.
-The callback's intermediate groups remain inspectable and have no layout root.
-
-In the [Gentium example](../internal/integration/columns_warning_standalone_test.go),
-the first fill ends at byte 88 of the second paragraph. The remainder
-starts with that continued paragraph at ordinal 2, followed by the last
-paragraph at ordinal 3. Use the same service for this remainder and any
-items extracted from it. You can try another width from the same
-checkpoint or start again with the whole `warning`. Neither operation
-calls the producer again.
+To try rectangles independently, keep the document service and session
+open. Use `service.Fill` on the produced warning. In
+[`TestColumnsWarningStandalone`](../internal/integration/columns_warning_standalone_test.go),
+the first fill ends inside the second paragraph. `Rest().Items()` starts
+with that continued paragraph at ordinal 2 and the last paragraph at
+ordinal 3. The original warning remains available for a whole layout.
 
 ### Use the whole warning in a column
 
-Run the [combined example](../internal/integration/columns_warning_example_test.go)
-from `tyse-api` with the [Gentium Plus fixtures](#keep-a-prepared-heading-with-the-first-paragraph).
-The [source](../doc/B1.7-PLAN.md#one-explicit-pair-of-calls) puts the
-warning section and a second block side by side, with paragraphs A and B
-before and after the panel.
+Pass the **whole** produced warning in its original slot alongside the
+other child. Bind just the enclosing panel. The formatter lays out both
+children completely at each offered width.
 
-```sh
-go test ./internal/integration -run '^TestColumnsWarningExample$' -count=1 -v
-```
+![A prepared heading and the warning's paragraphs form one child. Its sibling takes the second slot. Only the enclosing panel gets a document binding.](../doc/diagrams/warning-in-columns.svg)
 
-**Produce the inner warning first.** The application [checks both markers](../internal/integration/columns_warning_test.go)
-and [prepares the heading](../internal/integration/columns_warning_prefix_test.go)
-once. Extract `section` and `right` from the same panel, `outer`.
-Use the [producer above](#fill-a-warning-inside-a-panel) on `section`.
-After closing its execution you may skip the independent fills and
-close the layout service. Keep the document session open.
+[Graphviz source](../doc/diagrams/warning-in-columns.dot)
 
-**Pass the whole result to the formatter.** These values can refer to
-the same section while serving different purposes.
+In [`TestColumnsWarningExample`](../internal/integration/columns_warning_example_test.go),
+page one holds A alone. Page two holds the entire 556 × 356.265625 px row
+and then B. The [wrapped article test](../internal/integration/wrapped_article_layout_test.go)
+also places a separate standalone warning in the same article.
 
-| Value | Available material | Use |
-| --- | --- | --- |
-| `section` | Three authored paragraphs | Extract the producer inputs. A prepared heading makes the raw section invalid for this slot. |
-| `warning` | Heading and all three paragraphs, with the opening keep | Pass this value in the original slot, even after independent fills. |
-| `first.Rest()` after the partial fill | The rest of P2 and all of P3 | Resume with the same service. A document binding requires the entire child. |
+### Place a box in a document
 
-Use the [existing formatter](../internal/integration/columns_formatter_test.go)
-and a fresh container for this occurrence. Here `cfg` is the
-[pagination configuration](#arrange-authored-blocks-during-page-search)
-for the prepared document.
+For a fixed chart, a responsive panel or a generated sequence, start with
+an empty, static block in the main flow. Keep the tags adjacent. Even
+whitespace between them creates a child.
 
-```go
-columns, err := compose.NewContainer("columns", warning, right)
-if err != nil { return err }
-interior, err := columns.BindInterior(outer)
-if err != nil { return err }
-formatting, err := compose.NewExecution(compose.ExecutionConfig{
-    Formatters: []compose.FormatterBinding{
-        {Container: columns, Callback: TwoColumns{Gap: 12}},
-    },
-})
-if err != nil { return err }
-defer formatting.Close()
-cfg.Interiors = []content.PreparedInterior{interior}
-cfg.Containers = formatting
-```
+The [bookshop example](../internal/integration/paint_custom_document_test.go)
+recognises `data-tyse-box="sales-chart"` in `content.LoadOptions.ResolveBox`.
+It returns the finished chart, `true` and a nil error. The host supplies
+the background and padding. In the [rendered page](testdata/proof/custom-document.svg),
+the 476 px chart plus 24 px on each side fills a 524 px frame.
 
-**Paginate with one binding for the panel.** Keep `formatting` open through
-the last `Paginate` call. The [native fitter](../../pagelayout/content/README.md#arrange-the-original-child-blocks)
-holds the session and supplies access to both children during each call.
-Registering the document service here would reenter that session.
+### Reflow a warning in a document
 
-| Page | Frame (px) | Width per child | Row height | Selected content |
-| --- | --- | ---: | ---: | --- |
-| 1 | 836 × 297 | 412 px | 268.375 px | A alone. A and the row need 297.671875 px. |
-| 2 | 556 × 386 | 272 px | 356.265625 px | The whole row followed by B, occupying 385.5625 px. |
+Use `ResolveContainer` for a generated warning that can change height
+but must stay together.
 
-The [width trials](../internal/integration/columns_warning_fit_test.go)
-give the formatter two items each time. The warning uses 34 px for
-its own edges, leaving 378 px for text on the first trial and 238 px
-on the second. The formatter needs no knowledge of the heading or keep.
+1. Prepare distinct generated paragraphs with `NewTextService`. Pass
+   them whole to `NewContainer` for each host. Return the declaration
+   from `Container.DocumentBlock()` for the matching element.
+2. Register the text service and formatter with `NewExecution`. Supply
+   the execution in `PaginationConfig.Containers` for page search,
+   `content.FitRequest.Containers` for direct fitting or
+   `content.IntrinsicRequest.Containers` for measurement.
+3. Keep the execution and text service live through the last trial. Use
+   `r.Services.Layout` at the offered interior width. A frame that is
+   too short can defer the entire warning.
 
-The [pagination example](../internal/integration/columns_warning_pages_test.go)
-shows why the distinction matters. In a 412 × 170 px rectangle the
-standalone warning can split inside its second paragraph. In an
-836 × 170 px frame the panel gives the warning the same 412 px width,
-but the row must fit as a whole. The paginator leaves the panel pending
-and can retry both children at a new width. Only the selected row
-[activates notes](../../pagelayout/page_arrangement_anchors_test.go)
-linked from either child.
+[ExampleContainer_DocumentBlock](document_example_test.go) fits “Backup”
+at 70 and 40 px. After 5 px padding on each side the interiors measure
+60 × 10 and 30 × 20 px. [Compare two pages with real text](testdata/proof/responsive-document.svg).
 
-For delivery, `paint.WalkPage` enters the selected row once at the
-panel's content origin. To draw the row separately, pass the panel's
-`SelectedBox.Interior()` to [`WalkBox`](../../pagelayout/paint/typography/README.md#finished-box-assemblies).
-Supply the desired origin in CSS pixels. In the [decorated example](../internal/integration/columns_warning_delivery_test.go)
-the frame starts at (13, 23). The panel's border and padding put the
-row at (19, 29), and the warning's own edges put its text at (36, 46).
-Both walks can run after the execution and session close while the
-borrowed fonts remain available.
+### Let a warning span frames
 
-## Measure whole or remaining content
+Use `content.LoadOptions.ResolveStructure` to supply new paragraphs for an
+empty host such as `<section data-tyse-structure="backup"></section>`.
+Set each paragraph's resolved style, literal text and nonblank origin
+name. Each paragraph needs text that survives whitespace processing.
+The document session prepares the text.
 
-```go
-widths, err := service.Intrinsic(ctx, remaining, compose.IntrinsicRequest{
-    Width: 200,
-})
-if err != nil {
-    return err
-}
-fmt.Println(widths.MinContent, widths.MaxContent)
-```
-
-The request has no `MaxSteps`. Width is a finite, nonnegative containing width
-for source dimension resolution, not a paragraph line measure; zero is definite.
-Results are finite CSS pixels with `0 <= MinContent <= MaxContent`.
-
-For blocks, this reports source-resolved border-box contributions, excluding the
-root's margins. Auto widths measure available children; an authored 300px width
-contributes 300px at both endpoints plus horizontal padding/borders. Child
-margins participate in their contributions. Detached paragraphs report natural
-inline widths without their owner's width or decoration. No query certifies
-physical fit; use `Layout` to inspect geometry and overflow.
-
-Whole, continued and extracted scopes use the same operation. Measurement excludes
-consumed children and atomics, retaining the exact paragraph checkpoint and pending
-discretionary carry. It does not consume, extract or service-bind input, create a
-selection, or perform a layout trial. An exhausted value returns zero widths after
-normal validation; an unconsumed empty paragraph can measure zero without being
-exhausted. Empty blocks may still contribute source widths and horizontal edges.
-
-Unresolved percentages inside an auto intrinsic scope remain errors, even when
-the request supplies a containing width. A consumed percentage-width atomic is
-skipped; an unresolved remaining one still fails. Supported manual hyphenation
-uses the backend's bounded intrinsic profile. Failure/cancellation returns zero
-widths and leaves input and prior output reusable. Calls require the same live
-serialized execution and service qualification as `Layout` and `Fill`.
-
-## Complete layout at a containing width
-
-```go
-selection, err := service.Layout(ctx, article, compose.LayoutRequest{
-    Width: 180,
-    MaxSteps: 10000,
-})
-if err != nil {
-    return err
-}
-if selection.Progress() {
-    info, _ := selection.Box().Info()
-    fmt.Println(info.Width, info.Height, selection.Rest().Empty())
-}
-```
-
-`Layout` completes exactly the material still available in a whole or continued
-block or paragraph. Success returns a finished `Box` and exhausted
-`Content`; the input and any parent remain unchanged. Already exhausted input
-returns a valid nonprogressing selection with an invalid Box and the same rest.
-There is no height cut. Errors, cancellation and work limits publish no selection.
-`MaxSteps: 0` imposes no structural work cap; numeric representation limits remain.
-
-Both `Layout` and `Fill` interpret `Width` as finite, nonnegative containing space
-in CSS pixels. A block with source `width: 300px` retains that content width when
-offered 200px; percentages and auto widths follow ordinary source resolution,
-including margins, padding and borders. A detached paragraph uses `Width` as its
-line measure, excluding the source owner's box decoration and width.
-
-`Layout` retains finite overflow, including negative margin positions and
-unbreakable text exceeding its line measure. It does not certify receiver fit.
-`Box.Info()` reports allocation and signed allocation/content bounds. For native
-inspection, `content.BoxFragment(selection.Box())` exposes copied `Geometry()`,
-`UsedValues()` and `Paragraphs()`. Box dimensions preserve the existing native
-nonnegative extent from the receiver origin,
-including positive occupied bounds and root margin advances. It is not a full
-bounding rectangle for material at negative coordinates. There is no authored
-width override or special margin policy. When complete output fits, `Fill` and
-`Layout` use the same geometry and source-width resolution.
-
-## Compose finished results
-
-After laying out two extracted Content values, pass their results directly to
-fixed packing or explicit placement:
-
-```go
-gap, err := compose.HSpace(12)
-if err != nil { return err }
-panel, err := compose.HBox(left.Box(), gap, right.Box())
-if err != nil { return err }
-info, _ := panel.Info()
-fmt.Println(info.Width, info.Height)
-```
-
-`HBox` aligns allocation tops; `VBox` aligns left edges. Both are variadic and
-preserve nested groups and ordinary zero-size spacers. Native allocation includes
-its published root spacing: packing does not reapply margins or collapse them.
-`Compose` accepts explicit finite offsets and allocation; complete output may
-overflow. These operations do not consume Content or create a parent remainder.
-
-The facade validates native logical coverage, including visually empty content.
-Repeated placement of the same source obligation fails with
-`content.ErrOverlappingContent`; `*content.CoverageError` reports the qualified
-source and placement path. Disjoint exact prefixes/suffixes and independently
-loaded documents can compose. Ordinary spacers have no source claim and can be
-reused.
-
-For standalone output use [`WalkBox`](../../pagelayout/paint/typography/README.md#finished-box-assemblies)
-after service closure. For images, pass an explicitly sized resource
-to `content.NewImageBox` and keep it available through painting.
-See the [text and image example](testdata/proof/box-composition.svg).
-
-## Place a box in a document
-
-Suppose your Markdown extension emits `<div data-tyse-box="panel"></div>`
-between two paragraphs. Pass the finished `panel` from the preceding
-example to this helper. `compose.Box` is an alias for `layout.Box`.
-
-```go
-func loadPanel(reader io.Reader, panel compose.Box) (*content.Document, error) {
-    return content.Load(reader, content.LoadOptions{
-        ResolveBox: func(src content.SourceInfo) (compose.Box, bool, error) {
-            for _, attr := range src.Attributes {
-                if attr.Key == "data-tyse-box" && attr.Val == "panel" {
-                    return panel, true, nil
-                }
-            }
-            return compose.Box{}, false, nil
-        },
-    })
-}
-```
-
-The [loader](../../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs)
-keeps the element's outer style. Keep the tags adjacent. Even whitespace
-between them creates a child.
-Choose a fixed size that fits the intended frame after CSS edges. The
-resolver runs before the receiving width is known. Each binding needs
-disjoint source claims, so construct a fresh image box for each occurrence.
-
-[Paginate the returned document](../../pagelayout/README.md#paginate-and-deliver-a-document)
-as usual. The paginator can break before or after
-the panel. `WalkPage` enters the interior once at the wrapper's content
-origin. The [bookshop example](../internal/integration/paint_custom_document_test.go)
-also shows how to prepare labels from `src.TextStyle` during loading, close
-their service and [draw the chart](testdata/proof/custom-document.svg)
-using glyph and image callbacks.
-
-## Reflow a warning in a document
-
-Use `ResolveBox` for the fixed chart above. Use `ResolveContainer` when
-the same warning should wrap differently in two candidate frames. Both
-bindings keep the interior together. For cuts in caller-managed regions,
-see [custom block flow](#custom-block-flow).
-
-Run the [binding example](document_example_test.go) from `tyse-api`.
-
-```sh
-go test ./compose -run '^ExampleContainer_DocumentBlock$' -count=1 -v
-```
-
-The example fits one document twice. Five pixels of padding on each side
-leave 60 px in the wider frame and 30 px in the narrower one. The six
-letters of “Backup” occupy one line and then two. The example uses a
-[ten-pixel cell backend](compose_test.go) and the [labelRequest helper](text_test.go).
-The [Gentium Plus example](../internal/integration/responsive_document_test.go)
-adds a heading and a gap, then lets the paginator choose a template.
-[Compare the rendered pages](testdata/proof/responsive-document.svg).
-
-1. Use `NewTextService` to prepare each generated paragraph once.
-   Call `NewContainer` for each occurrence. When matching an empty
-   main-flow host, return the declaration from `warning.DocumentBlock()`
-   with `true` from `ResolveContainer`. The loader tries `ResolveBox` first.
-   A declaration reserves whole, distinct paragraphs and their owners.
-   Reusing a paragraph in another host conflicts even if the second
-   binding only claims a fixed prefix.
-2. Bind that same container to a formatter in `NewExecution`. A new
-   container with the same name has a different capability. Register
-   the text service in `ExecutionConfig.Services`. Leave out any service
-   that borrows the active document session. Execution checks every
-   registered service before calling the formatter. Even an unused
-   document service can cause `content.ErrSessionBusy`.
-3. In `Compose`, use `r.Services.Layout` on each admitted item at
-   `r.ContentWidth`. Return a finished box of exactly that width with
-   each input placed whole once. A `VBox` can include a `VSpace` between
-   children. CSS adds the host edges. For measurement, implement
-   `IntrinsicFormatter` and use `r.Services.Intrinsic`. In a vertical
-   stack take the largest `MinContent` and the largest `MaxContent` independently.
-4. Keep bindings stable through all trials. A short frame may defer the
-   warning and request another width. Serialize execution and use the
-   scoped services inside callbacks to avoid reentering a busy service.
-   After the final trial close the execution, text service and document
-   session. Keep borrowed fonts available for replay. `WalkPage` enters
-   the selected interior automatically.
-
-For a document containing a responsive host, choose the entry point
-according to the work you need.
-
-| Operation | Where to pass the execution |
-| --- | --- |
-| Search page templates | `pagelayout.PaginationConfig.Containers` |
-| Fit or resume a document at a known width | `content.FitRequest.Containers` on each `content.Fit` call |
-| Measure the document | `content.IntrinsicRequest.Containers` on `Fitter.MeasureIntrinsic` |
-
-`Execution.Layout` and `Execution.Fill` can format explicit entries from
-`NewContainerContent`. When given a native document scope, they cannot
-dispatch a responsive host inside it. Reaching that host returns
-`layout.ErrUnsupportedCapability`.
-
-For fixed and responsive interiors, place a forced page break on an
-[enclosing block](../doc/CUSTOM-BOXES.md#current-limits). The span planner
-rejects a break on the host itself.
-
-A resolver error aborts loading. A missing binding, invalid width, declared
-cut, failed callback or incomplete coverage aborts the trial and discards
-earlier candidates. Place native results intact as children. Transferring
-their payloads to new boxes fails with `content.ErrUnsupportedBox`.
-Inspect `*layout.ExtensionError` with `errors.As` and
-the cause with `errors.Is`. A valid warning that is too tall can move to
-another frame. See [loader diagnostics](../../pagelayout/doc/CONTENT-LOADING.md#responsive-box-bindings)
-and the [document contract](../doc/CUSTOM-BOXES.md).
-
-## Let a warning span frames
-
-The [runnable Go example](structure_example_test.go) loads an empty
-`<section data-tyse-structure="backup"></section>` between two paragraphs.
-The application recognizes the attribute in `content.LoadOptions.ResolveStructure`.
-It copies `src.TextStyle` into each `compose.Paragraph`, changes the heading's
-weight to 700 and sets `SpaceBefore` to 4 CSS pixels for each body paragraph.
-Each paragraph needs a nonblank `Text.Origin.Name` and literal UTF-8 text
-that survives whitespace processing. Use ordinary HTML for mixed inline styles.
+In [ExampleKeepTogether](structure_example_test.go), `heading`, `p1`,
+`p2` and `p3` are `compose.Paragraph` values. The helper `backupWarning`
+takes a boolean `whole` and returns `(content.Structure, error)`.
 
 ```go
 opening := compose.KeepTogether(heading, p1)
 if whole {
-    return content.NewStructure(opening, compose.KeepTogether(p2), compose.KeepTogether(p3))
+	return content.NewStructure(opening, compose.KeepTogether(p2), compose.KeepTogether(p3))
 }
 return content.NewStructure(opening, compose.Paragraphs(p2, p3))
 ```
 
-Both choices keep the heading and **all** of the first paragraph together.
-Two separate keeps allow a break between P2 and P3. A single
-`KeepTogether(p2, p3)` would require both to fit in the same frame.
-`Paragraphs` permits ordinary line breaks across frames. All paragraphs
-wrap at the available width.
-
-Return the declaration, `true` and the construction error from the resolver.
-The [loader](../../pagelayout/doc/CONTENT-LOADING.md#structured-paragraph-bindings)
-preserves the section as an ordinary block. It can carry `break-before:page`.
-Call `pagelayout.Plan`, then `content.Prepare` once for the document.
-These paragraphs need no separate text service, formatter or `Containers`
-executor. After pagination close the session and keep borrowed fonts live
-for `Shipout` and glyph replay.
-
-Run the example from the module root with the [Gentium Plus fixtures](testdata/proof/README.md#supplied-group-proof).
-
-```sh
-go test ./compose -run '^ExampleKeepTogether$' -count=1 -v
-```
-
-The example replays each selection twice. It counts all lines on each
-page, including the surrounding HTML paragraphs.
-
-```text
-whole paragraphs [4 3 3]
-flowing body [4 5 2]
-```
-
-In the [three-frame comparison](testdata/proof/structured-document.svg),
-the flowing policy starts P3 in the narrow frame. Its last line starts
-with “installation” in the wide frame. See the [proof guide](testdata/proof/README.md#structured-warning-across-three-frames)
-to regenerate the image.
-
-## Fill and carry exact remainders
-
-Dimensions are finite, nonnegative CSS pixels. Set the policy explicitly:
-
-```go
-first, err := service.Fill(ctx, article, compose.FillRequest{
-    Width: 240, Height: 300, Policy: compose.MostProgress,
-})
-if err != nil {
-    return err
-}
-if !first.Progress() {
-    return nil // No fit; article is unchanged.
-}
-
-remaining := first.Rest()
-if !remaining.Empty() {
-    second, err := service.Fill(ctx, remaining, compose.FillRequest{
-        Width: 180, Height: 300, Policy: compose.MostProgress,
-    })
-    if err != nil {
-        return err
-    }
-    if second.Progress() {
-        remaining = second.Rest()
-        // Inspect or retain second.Box().
-    }
-}
-// article and first.Rest() remain reusable for other trials.
-```
-
-The [executable example](example_test.go) uses two unequal-width receivers and a
-synthetic ASCII backend. `MostProgress` selects the furthest logical endpoint
-after complete enumeration. Equal endpoints retain stable enumeration order and
-the selected alternative's exact checkpoint; position equality does not permit
-checkpoint substitution. `FillRequest.MaxSteps` optionally caps core fitting
-work; zero means no core cap. Backend work also follows its context/yield contract.
-
-| Outcome | `Box()` | `Rest()` | `Progress()` |
-| --- | --- | --- | --- |
-| Prefix fits | Frozen prefix | Exact suffix | true |
-| All remaining material fits | Frozen result, possibly zero-height | Valid exhausted content | true |
-| No progress fits | Invalid Box | Unchanged input | false |
-| Input already exhausted | Invalid Box | Unchanged exhausted input | false |
-| Error or interrupted enumeration | Invalid Box | Invalid content | false |
-
-Errors return an invalid `Selection`. Successful selections always have valid
-rest; completion is `selection.Rest().Empty()`. Invalid zero `Content` is distinct
-from exhausted content and reports `Empty() == false`. Check `Progress()` before
-using a selection as placed material. Logical progress at zero height does not
-by itself establish a valid page in the root pagination package.
-
-Whole content can be used by any service for the same preparation. A
-service-produced remainder, including an exhausted value, belongs to its
-originating service. All requests check validity, dimensions, policy, cancellation
-and execution availability, even for exhausted input. Closing the service or its
-borrowed preparation session prevents further layout and filling. A fresh service cannot
-reconstruct an old remainder from its root or logical position.
-
-## Inspection, lifetime and errors
-
-`Content.Items()` inspects the immediate layout items still available in that
-particular content value:
-
-```go
-items, err := remaining.Items()
-if err != nil {
-    return err
-}
-for _, item := range items {
-    info, _ := item.Info()
-    source, _ := info.Box.Info()
-    fmt.Println(info.Ordinal, info.Kind, info.Continued, source.Context.Path)
-}
-```
-
-`BlockItem` represents a normalized block, including an anonymous wrapper.
-`ParagraphItem` represents a complete inline group as an inspection unit; spans,
-text nodes and inline atomics are not separate items. The source `Box` remains
-the original whole box, even when only a suffix is available.
-
-For children `A`, `B`, and `C`, filling all of `A` and part of `B` leaves items
-`B` (ordinal 1, continued) and `C` (ordinal 2, whole). If the cut is between
-descendants of `B`, the immediate item remains `B`, with `Continued == true`.
-An untouched child is not continued merely because its parent has begun.
-Empty-looking children remain present until their structural/edge obligations
-are consumed. Exhausted content returns no items; invalid content returns an error.
-Use `Content.Empty()` to query exhaustion.
-
-The returned slice and each `ItemInfo` are independent values. An `Item` retains
-its exact parent content value; neither later fitting nor changes to a returned
-slice retarget it. `Item.Valid()` and `Item.Info()` remain usable after execution
-closes. Enumeration requires no live session and invokes no backend. Invalid
-zero items return zero information and `false`.
-
-Use `Item.Content()` to extract an exact block view as described below. Calling
-`NewContent(prepared, info.Box)` for a block explicitly requests the original whole
-subtree and can replay consumed material; it is not a way to resume the inspected
-item.
-
-`Content.Info()` returns the original root and opaque preparation identity.
-Different suffixes share that source information; it does not describe the shape
-of their remaining material. Content values and selections retain no mutable
-service, session or backend. Remainders privately retain immutable checkpoints;
-selections retain their exact input association as well as output and rest.
-
-`Selection.Box()` returns the shared immutable finished value. Retain the Box
-alone when resumption is no longer needed: Selection also retains its exact input
-and rest. Box inspection/painting needs no preparation or execution service, while
-declared borrowed font/image resources must remain valid. Native attachments
-contain copied source/paint facts, never source/layout trees or checkpoints.
-
-`content.BoxFragment(box)` returns an independent wrapper for inspecting a native
-attachment; manual parents return nil, so inspect their `Children()` or use
-`layout.WalkBox`. Detached `content.Box` handles have source facts but no execution
-authority. Join them to original inputs with `SourceIdentity()`, not raw handle
-equality.
-
-`*compose.Error` supplies `Op`, the source `Root` when available, and the original
-cause through `Unwrap`. Use `errors.Is` for extension validation/lifecycle errors,
-`context.Canceled`, `layout.ErrFitLimit`, or `content.ErrFitInterrupted`, and
-`errors.As` for preparation and backend diagnostics. Failures publish no
-provisional best, advance no input and leave earlier selections reusable.
+Both policies keep the heading with the entire first paragraph. Separate
+keeps on the remaining paragraphs give line counts `[4 3 3]`. Allowing
+line breaks within them gives `[4 5 2]`. [Compare the three frames](testdata/proof/structured-document.svg).
 
 ## Custom block flow
 
-Use these entries for caller-supplied rectangles. At an HTML position,
-[return a finished box](#place-a-box-in-a-document) or
-[declare a responsive interior](#reflow-a-warning-in-a-document).
+When you choose the rectangles, use `NewBoxContent` for fixed geometry
+or `NewContainerContent` for a responsive container. `BlockOptions{}`
+gives automatic width and zero outer edges. Supply `Style` and `Paint`
+to customise the wrapper. Inner margins stay inside it.
 
-`NewBoxContent` admits a finished Box at its fixed size. `NewContainerContent`
-admits a responsive formatter and preserves its ordered logical input scopes.
-Both return the same `Content` type. `BlockOptions` supplies copied outer CSS and
-paint; nil Style selects auto width and zero edges. Formatting receives the resolved
-interior width and must return that allocation width. Existing inner styles and
-margins stay inside the containment boundary. No HTML node is fabricated.
+Try one entry with `Execution.Fill`. For a queue, convert each custom
+entry with `Content.FlowBlock()` and follow [the flow example](../flow/README.md).
+Keep the original queue for retries. Accepting a trial returns the
+next version with any partial entry first. For an ordinary prepared
+paragraph or block, use [`LayoutService.Fill`](#fill-and-carry-exact-remainders)
+directly. The [custom flow proof](testdata/proof/README.md#custom-block-flow)
+shows a responsive panel after a spacer.
 
-```go
-panel, err := compose.NewContainerContent(container, compose.BlockOptions{})
-if err != nil { return err }
-trial, err := execution.Fill(ctx, panel, compose.FillRequest{
-    Width: 240, Height: 120, Policy: compose.MostProgress,
-})
-if err != nil { return err }
-if trial.Progress() {
-    // trial.Box() is frozen; trial.Rest() is exact (possibly exhausted).
-}
-```
+### Declare shallow vertical breaks
 
-A custom entry is indivisible unless its finished interior explicitly declares
-shallow cuts. Without a legal fitting prefix, width, height or descendant bounds
-return unchanged Content. Completion of a zero-height entry still advances.
-`Execution.Layout` retains a complete result even when it overflows; it does not
-certify fit. These methods also accept native Content through compatible configured
-LayoutServices. Fixed Content can use LayoutService directly; responsive Content
-requires an executor with the bound capability. Read `info, ok := panel.Info()`
-and check `ok && info.Block.Valid()` to identify a custom entry. Use `panel.Items()`
-to inspect a formatter's children. Fixed finished boxes are leaves.
+A `VBox` stays together by default. Call `WithVerticalBreaks` on an
+undecorated vertical assembly without a baseline to allow cuts between
+adjacent non-spacer children. Nested groups remain intact. For three
+content-bearing children of heights 20, 30 and 40 px, a 55 px budget
+admits prefixes of 20 and 50 px. `MostProgress` selects 50 px.
 
-To try the same entry in a persistent queue, use [`flow.NewBlockFlow`](../flow/README.md)
-from `github.com/npillmayer/tyse-api/flow` with
-`github.com/npillmayer/css-box-layout/registers`.
+A formatter can return such an assembly. Its fixed remainder keeps
+the original interior width, even in a wider receiver. A narrower
+receiver may have no fit. The top edges appear on the first fragment
+and bottom edges on the last. [Inspect the split panel](testdata/proof/README.md#shallow-vertical-fragmentation)
+or [compare the available prefixes](../flow/block_split_test.go).
 
-```go
-entry, err := panel.FlowBlock()
-if err != nil { return err }
-queue := registers.Register[content.Block]{}.Append(entry)
-state, err := flow.NewBlockFlow(queue)
-if err != nil { return err }
-choice, err := flow.FillBlockFlow(ctx, state, content.BlockRequest{
-    Width: 240, Height: 120,
-}, execution)
-if err != nil { return err }
-if choice.Progress() {
-    next, err := choice.Accept(state)
-    if err != nil { return err }
-    _ = next // retain this version only after the host accepts the trial
-}
-```
+### Repeated table headers
 
-Check `Progress()` for partial and zero-height entries. `Count()` counts
-only fully consumed entries. Call `Accept` with the exact flow you tried.
-It returns a new queue with any partial remainder at the front. To reject a
-trial, keep the old flow. For painting alone, retain `choice.Box()`.
+Follow [`TestRepeatedTableHeaderProof`](../internal/integration/paint_table_test.go)
+for a [native table](../../pagelayout/content/README.md#native-tables-and-repeated-headers)
+with a repeatable header.
 
-For a native paragraph or block, use `service.Fill` directly. To place it
-inside a custom entry, supply it as a formatter input or finish it first
-and call `NewBoxContent`. See the [custom flow example](testdata/proof/custom-flow.svg).
+1. Lay out the whole table. Inspect it with `content.BoxTable`. Create
+   a capability with `layout.NewCapability` and pass it in
+   `compose.TableBreakSpec` to `NewTableContent`. Leave `Groups` empty
+   to allow a break after each body row, or supply positive group sizes
+   covering the body in order.
+2. Register a `FragmenterBinding` for that capability in
+   `ExecutionConfig.Fragmenters`. The example delegates to
+   `layout.EnumerateSplits` to offer every fitting prefix.
+3. Use `Execution.Fill` or put the execution in `content.BlockRequest.Fragments`
+   for the queue. Supply the same capability on every continuation.
 
-## Declare shallow vertical breaks
-
-Ordinary `VBox` remains indivisible. Declare immediate-child cuts explicitly on a
-finished, nonempty vertical assembly whose outer Box has no native payload or
-baseline:
-
-```go
-stack, err := compose.VBox(a, b, c) // completed child Boxes
-if err != nil { return err }
-stack, err = compose.WithVerticalBreaks(stack)
-if err != nil { return err }
-input, err := compose.NewBoxContent(stack, compose.BlockOptions{})
-if err != nil { return err }
-first, err := execution.Fill(ctx, input, compose.FillRequest{
-    Width: 200, Height: 55, Policy: compose.MostProgress,
-})
-if err != nil { return err }
-// Carry first.Rest() to the next region. No guessed child index is needed.
-```
-
-With content-bearing children of heights 20, 30 and 40, a 55px budget permits
-50px and 20px prefixes; Fill selects 50px after exhaustive enumeration. Nesting
-`VBox(VBox(a, b), c)` keeps `(a, b)` intact, even if that inner assembly is also
-annotated. A formatter can return an annotated assembly of its completed child
-inputs. Its fixed remainder resumes without that formatter or preparation service.
-
-Standalone childless empty Boxes are spacers. Neither boundary next to a spacer
-is admitted; spacers are never trimmed or discarded. Nesting and retained child
-geometry stay intact. All fragments retain the original interior width. A wider
-region changes only the outer CSS wrapper; a narrower one can yield no-fit.
-Top CSS edges appear only on the first fragment and bottom edges only on the last.
-
-For exhaustive engine-facing alternatives use `content.EnumerateBlocks` or
-`flow.EnumerateBlockFlow`. Both preserve Exhausted/Stopped/Failed. Low-level
-`layout.SplitCuts` returns opaque handles for `SplitAt` and `EnumerateSplits`.
-Cuts are exact-input qualified: stale/foreign handles fail. No arbitrary prefix
-and remainder pair can be submitted. Complete alternatives have no remainder.
-No selecting API publishes a provisional best after interruption or failure.
-
-See [a stack split across three regions](testdata/proof/split-flow.svg).
-For tables use [repeated headers](#repeated-table-headers).
-
-## Extract and fill a block item
-
-`Item.Content()` returns exactly the available material of a `BlockItem`, including
-a continued child. The result is the same `Content` type used for whole material:
-
-```go
-child, err := items[0].Content()
-if err != nil {
-    return err
-}
-choice, err := service.Fill(ctx, child, compose.FillRequest{
-    Width: 180, Height: 240, Policy: compose.MostProgress,
-})
-if err != nil {
-    return err
-}
-if choice.Progress() {
-    childRest := choice.Rest()
-    fmt.Println("child exhausted:", childRest.Empty())
-}
-```
-
-An extracted `B` from the remaining sequence `B continued, C whole` begins at
-exactly `B`'s accepted cut. Filling it stops at `B`'s own end, however much room
-the receiver offers. A partial result retains an exact remainder bounded to `B`.
-The original parent still contains `B`'s suffix and `C`; neither extraction nor
-individual filling advances it. Recursive block extraction works through
-`child.Items()` and through items of a child's remainder.
-
-Keep the exact remainder for the next receiver. Extracting a child of an
-ordinary block again starts an independent trial. A whole [produced
-sequence](#fill-a-warning-inside-a-panel) returns the same issued handles
-on each inspection.
-
-Geometry is relative to the child's own receiver. Its source styling remains
-unchanged, used widths resolve at the new allocation, and ancestor decoration is
-excluded. Consumed top margins/padding/borders stay consumed; side edges continue
-and bottom edges accompany the child's final material. Margins follow standalone
-fitting rules. Exact discretionary carry and accepted atomic interiors survive;
-unconsumed atomic interiors can resolve at a new width.
-
-Extraction performs no backend work and remains available after execution closes.
-An item from service-independent whole content remains service-independent until
-filled. Every extracted child of a service-bound parent inherits its service
-qualification, including untouched later siblings. Actual filling requires that
-live service and its matching preparation session.
-
-Invalid items return `ErrInvalidContent` and invalid content.
-See the [executable examples](example_test.go) for independent
-child completion and an unchanged parent remainder.
-
-## Extract and fill a paragraph item
-
-The same `Item.Content()` method accepts `ParagraphItem`, including a continued
-paragraph. A block with inline material exposes one such item through `Items()`.
-Extract it and use `LayoutService.Fill` exactly as for a block. Partial fills retain
-the exact paragraph checkpoint; they do not reconstruct it from a text offset.
-Completion stops at the paragraph's end and leaves the parent unchanged.
-
-Read `info, ok := paragraph.Info()` and compare `info.Root.SourceIdentity()`
-with the detached fragment root's identity. Use
-`fragment.SelectedRoot().Paragraph()` to inspect the selected occurrence.
-A paragraph has no child items. Check `paragraph.Empty()` to distinguish
-exhaustion from an empty paragraph that still needs a first layout.
-
-The receiver supplies the line measure. The paragraph keeps its typography
-and inline styles and starts at the receiver origin. The owner's margins,
-borders, padding and background are excluded. Selected inline objects keep
-their interiors and decoration. Objects in the remaining text can resolve
-at a new width. Resume using the same service and `selection.Rest()`.
-
-## Repeated table headers
-
-First select and completely lay out the native table scope. The content loader's
-[bounded profile](../../pagelayout/content/README.md#native-tables-and-repeated-headers) applies.
-`content.BoxTable(finishedTable)` inspects its immutable header, rows, columns and
-spacing. `NewTableContent` explicitly enables repetition on this finished geometry:
-
-```go
-key, err := layout.NewCapability("report table")
-if err != nil { return err }
-table, err := compose.NewTableContent(finishedTable, compose.TableBreakSpec{
-    Capability: key,
-    // Groups: []int{2, 1, 2}, // optionally group five body rows
-})
-if err != nil { return err }
-execution, err := compose.NewExecution(compose.ExecutionConfig{
-    Fragmenters: []compose.FragmenterBinding{{
-        Capability: key,
-        Callback: compose.FragmenterFunc(func(ctx context.Context,
-            q layout.SplitRequest, yield func(layout.SplitAlternative) bool,
-        ) (layout.FitEnumeration, error) {
-            return layout.EnumerateSplits(ctx, q, yield)
-        }),
-    }},
-})
-if err != nil { return err }
-defer execution.Close()
-selected, err := execution.Fill(ctx, table, compose.FillRequest{
-    Width: 220, Height: 160, Policy: compose.MostProgress,
-})
-if err != nil { return err }
-if selected.Progress() {
-    // Place selected.Box() and carry selected.Rest() to the next receiver.
-}
-```
-
-The callback receives only the exact finished input and usable local budget. It
-can inspect `q.Box.Sequence()` (Prefix, Units, GroupSizes and Tracks), then use
-`SplitCuts`/`SplitAt` or `EnumerateSplits` to enumerate checked alternatives. Core
-requires every declared fitting choice, including shorter prefixes, before accepting
-exhaustion. Missing/foreign/duplicate results, errors and interruption cannot
-publish a provisional selected result. Grouping is declared when constructing
-Content, not reconstructed from offsets during resumption.
-
-For a queue, append the entry from `table.FlowBlock()` to a register and pass
-that register to `flow.NewBlockFlow`. Supply
-`content.BlockRequest{Width: w, Height: h, Fragments: execution}` to
-`flow.FillBlockFlow` or `flow.EnumerateBlockFlow`. Accept only a result for the exact input
-flow version. Direct and flow filling share the same selection and remainder.
-
-A header plus five rows can split into header+3, then header+1, then header+1.
-Every fragment counts header height, spacing and decoration. Only data rows advance;
-a header alone is not progress. The initial table and all continuations retain the
-same column widths and completed cell layouts. Wider receivers do not reflow them;
-a narrower receiver can return no-fit. The header Box subtree is shared, with new
-presentation occurrences. Sequence-bound permission prevents duplicate logical
-consumption, and headers with owning events are rejected. Plain tables remain
-indivisible. No header-only table, span, collapsed border or cell splitting is
-added by this capability.
-
-You can close preparation before splitting. Resume with the same capability
-in a fresh execution and keep borrowed fonts alive through painting.
-See [the report laid out in three receivers](testdata/proof/table-fragments.svg).
+The [three regions](testdata/proof/table-fragments.svg) show three,
+one and one body rows. Allow room for the header on each fragment.
+Only body rows advance the input. Columns and completed cells keep
+their original geometry across widths.

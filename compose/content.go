@@ -7,14 +7,23 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 )
 
-// Content is an immutable handle to prepared material still available. The zero
-// value is invalid. Copies do not advance when another copy is filled.
+// Content is an immutable handle to the available part of a prepared block,
+// paragraph or custom entry. Its zero value is invalid. Filling one copy
+// leaves every other copy available for another trial.
+//
 // A producer's sequence declaration is inspectable but has no layout root.
 // [Execution.ProduceSequenceChild] returns a separate, executable value
 // rooted at the original child, with the sequence and its keeps attached.
-// Handle equality is not a semantic comparison of remaining material.
+// Equal handles identify the same value. Separate extractions of the same
+// source can have different handles.
 type Content struct{ data *contentData }
 
+// A custom entry has a block and no prepared root. A temporary sequence
+// has a preparation and ordered leaves but no root or block. All other
+// values have a prepared root, optionally with a checked child program.
+// After progress, a prepared suffix carries the fitter's continuation in
+// place of the checked program. A custom suffix lives in the block itself.
+// Exhaustion is explicit because a whole input can contain no visible text.
 type contentData struct {
 	block    content.Block
 	sequence *sequenceIdentity      // rootless group issued during a callback
@@ -38,20 +47,19 @@ type contentScope struct {
 	ordinal int
 }
 
-// ContentInfo identifies the original prepared material. Different suffixes
-// have the same source information. A callback group reports its common
-// preparation with both Root and Block invalid. A checked child retains its
-// original Root. All fields are independent value handles.
+// ContentInfo identifies the source of a [Content] value. A temporary
+// group reports only its common preparation. A checked child retains its
+// original root. Use [Selection.Rest] to resume a trial.
 type ContentInfo struct {
-	Block       content.Block // valid only for explicitly admitted custom content
-	Root        content.Box
-	Preparation content.PreparationID
+	Block       content.Block         // custom entry, including any fixed suffix
+	Root        content.Box           // original prepared block or paragraph
+	Preparation content.PreparationID // shared by all scopes of the same preparation
 }
 
 // NewContent returns the whole covered normal-flow block subtree. It checks
-// coverage and root kind without backend work or a live session. More detailed
-// execution-profile checks occur on Layout or Fill. Empty text does not imply exhaustion.
-// Reobtaining a root creates whole material, never reconstructs a remainder.
+// coverage and root kind without backend work or a live session. Layout
+// and fitting check the supported block structure. Calling NewContent
+// again starts at the beginning, even for a root taken from a remainder.
 func NewContent(prepared *content.PreparedSnapshot, root content.Box) (Content, error) {
 	if !prepared.Covers(root) {
 		return Content{}, failure("new content", root, fmt.Errorf("%w: root is not covered by preparation", ErrInvalidContent))
@@ -102,8 +110,9 @@ func (c Content) Producer() layout.Capability {
 // It returns false for invalid values. Only execution establishes exhaustion.
 func (c Content) Empty() bool { return c.Valid() && c.data.empty }
 
-// Selection preserves the exact input, frozen output and remaining material
-// association. Its zero value is invalid; only a service can publish selections.
+// Selection pairs the exact input of a layout or fitting trial with its
+// finished [Box] and remaining [Content]. The zero value is invalid.
+// Check [Selection.Progress] before placing the box.
 type Selection struct{ data *selectionData }
 
 type selectionData struct {
@@ -115,9 +124,9 @@ type selectionData struct {
 // Valid reports whether this is a successful selection, including no fit.
 func (s Selection) Valid() bool { return s.data != nil }
 
-// Box returns the shared immutable finished value. Invalid selections, no fit
-// and exhausted input return an invalid Box. Retain the Box alone when resumption
-// is no longer needed: Selection also retains its exact input/rest association.
+// Box returns the shared immutable result. Invalid selections, no fit and
+// exhausted input return an invalid box. Keep just the box for painting
+// to release the selection's references to the input and remainder.
 func (s Selection) Box() Box {
 	if !s.Valid() {
 		return Box{}

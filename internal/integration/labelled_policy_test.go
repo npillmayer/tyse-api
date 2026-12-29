@@ -99,38 +99,46 @@ func TestLabelledPolicy(t *testing.T) {
 		})
 	}
 
-	t.Run("invalid-requests", func(t *testing.T) {
-		for _, bad := range []float32{-1, float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1))} {
-			for _, forLayout := range []bool{false, true} {
-				if _, err := (LabelledBlock{Gap: bad}).offer(360, forLayout); !errors.Is(err, compose.ErrInvalidRequest) {
-					t.Fatalf("gap %g (layout=%t): %v", bad, forLayout, err)
-				}
-				if _, err := (LabelledBlock{Gap: 12}).offer(bad, forLayout); !errors.Is(err, compose.ErrInvalidRequest) {
-					t.Fatalf("width %g (layout=%t): %v", bad, forLayout, err)
-				}
-			}
-		}
-	})
-
+	t.Run("invalid-requests", checkInvalidLabelledRequests)
 	t.Run("invalid-widths", func(t *testing.T) {
-		offer, err := (LabelledBlock{Gap: 12}).offer(360, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		reject := func(label, description layout.IntrinsicWidths) {
-			t.Helper()
-			got, err := offer.decide(label, description)
-			if got != (labelledPlan{}) || !errors.Is(err, compose.ErrInvalidExtensionOutput) {
-				t.Fatalf("label %+v, description %+v: got %+v, %v", label, description, got, err)
+		checkInvalidLabelledWidths(t, bold, body)
+	})
+}
+
+func checkInvalidLabelledRequests(t *testing.T) {
+	t.Helper()
+	for _, bad := range []float32{-1, float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1))} {
+		for _, forLayout := range []bool{false, true} {
+			if _, err := (LabelledBlock{Gap: bad}).offer(360, forLayout); !errors.Is(err, compose.ErrInvalidRequest) {
+				t.Fatalf("gap %g (layout=%t): %v", bad, forLayout, err)
+			}
+			if _, err := (LabelledBlock{Gap: 12}).offer(bad, forLayout); !errors.Is(err, compose.ErrInvalidRequest) {
+				t.Fatalf("width %g (layout=%t): %v", bad, forLayout, err)
 			}
 		}
-		for _, bad := range []layout.IntrinsicWidths{
-			widths(-1, 2), widths(2, 1), widths(float32(math.NaN()), 1), widths(0, float32(math.Inf(1))),
-		} {
-			reject(bad, body)
-			reject(bold, bad)
+	}
+}
+
+func checkInvalidLabelledWidths(t *testing.T, bold, body layout.IntrinsicWidths) {
+	t.Helper()
+	offer, err := (LabelledBlock{Gap: 12}).offer(360, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reject := func(label, description layout.IntrinsicWidths) {
+		t.Helper()
+		got, err := offer.decide(label, description)
+		if got != (labelledPlan{}) || !errors.Is(err, compose.ErrInvalidExtensionOutput) {
+			t.Fatalf("label %+v, description %+v: got %+v, %v", label, description, got, err)
 		}
-		// Both children are valid. The selected row's maximum overflows.
-		reject(bold, widths(1, math.MaxFloat32))
-	})
+	}
+	for _, bad := range []layout.IntrinsicWidths{
+		{MinContent: -1, MaxContent: 2}, {MinContent: 2, MaxContent: 1},
+		{MinContent: float32(math.NaN()), MaxContent: 1}, {MaxContent: float32(math.Inf(1))},
+	} {
+		reject(bad, body)
+		reject(bold, bad)
+	}
+	// Both children are valid. The selected row's maximum overflows.
+	reject(bold, layout.IntrinsicWidths{MinContent: 1, MaxContent: math.MaxFloat32})
 }

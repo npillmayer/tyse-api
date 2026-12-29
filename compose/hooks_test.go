@@ -3,8 +3,10 @@ package compose_test
 import (
 	"context"
 	"errors"
+	"image/color"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/npillmayer/css-box-layout/layout"
@@ -90,8 +92,10 @@ func TestHookFormatterTrialsAndScopedServices(t *testing.T) {
 	}, measure: func(r compose.MeasureRequest) (layout.IntrinsicWidths, error) {
 		measures++
 		checkNoGrouping(t, r.Services)
-		if _, ok := r.Services.(compose.LayoutServices); ok {
-			t.Fatal("measurement grants layout")
+		// Even a single layout or preparation method would be accessible
+		// through a type assertion to a smaller interface.
+		if typ := reflect.TypeOf(r.Services); typ.NumMethod() != reflect.TypeFor[compose.MeasurementServices]().NumMethod() {
+			t.Fatalf("%v exposes methods beyond MeasurementServices", typ)
 		}
 		var w layout.IntrinsicWidths
 		for _, c := range r.Items {
@@ -241,6 +245,9 @@ func TestHookFormatterCoverageAndFailure(t *testing.T) {
 			if box.Valid() || !errors.Is(err, want) || !errors.As(err, &located) || located.Capability != c.Capability() {
 				t.Fatal("failure publication/cause", box, err, want)
 			}
+			if mode == "callback" && strings.Count(err.Error(), cause.Error()) != 1 {
+				t.Fatal("repeated formatter failure", err)
+			}
 			if mode == "core limit" && b.calls > priorCalls+1 {
 				t.Fatal("core budget was not shared", b.calls)
 			}
@@ -305,7 +312,8 @@ func TestHookMeasurementAndDependencyFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.Close()
-	if got, err := e.Intrinsic(t.Context(), a, layout.ContainerRequest{Width: 30}); got != (layout.IntrinsicWidths{}) || !errors.Is(err, layout.ErrWorkLimit) {
+	got, err := e.Intrinsic(t.Context(), a, layout.ContainerRequest{Width: 30})
+	if got != (layout.IntrinsicWidths{}) || !errors.Is(err, layout.ErrWorkLimit) || strings.Count(err.Error(), layout.ErrWorkLimit.Error()) != 1 {
 		t.Fatal("intrinsic budget escaped", got, err)
 	}
 }
@@ -380,6 +388,175 @@ func TestHookProducerPreparationAndRollback(t *testing.T) {
 	}
 	if !reflect.DeepEqual(parameters, map[string]string{"label": "changed"}) {
 		t.Fatal("request rewrote caller parameters")
+	}
+}
+
+func bindProducer(t *testing.T, cfg compose.ExecutionConfig, name string, inputs []compose.Content, callback compose.ProducerFunc) (*compose.Execution, compose.Producer) {
+	t.Helper()
+	p, err := compose.NewProducer(name, inputs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Producers = append(cfg.Producers, compose.ProducerBinding{Producer: p, Callback: callback})
+	e, err := compose.NewExecution(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := e.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return e, p
+}
+
+func fixedHookInput(t *testing.T) (compose.Content, compose.Box, content.Paint) {
+	t.Helper()
+	box, err := compose.EmptyBox(20, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paint := content.Paint{Background: color.NRGBA{G: 120, A: 255}}
+	input, err := compose.NewBoxContent(box, compose.BlockOptions{Paint: paint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input, box, paint
+}
+
+func TestHookProducerFixedInput(t *testing.T) {
+	input, box, paint := fixedHookInput(t)
+	original, err := input.FlowBlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	e, p := bindProducer(t, compose.ExecutionConfig{}, "identity", []compose.Content{input}, func(r compose.ProduceRequest) (compose.Content, error) {
+		calls++
+		return r.Inputs[0], nil
+	})
+	for n := 1; n <= 2; n++ {
+		out, err := e.Produce(t.Context(), p)
+		if err != nil || calls != n || out.Producer() != p.Capability() {
+			t.Fatalf("production %d: calls=%d, result=%v, err=%v", n, calls, out, err)
+		}
+		block, err := out.FlowBlock()
+		info, ok := block.Info()
+		if err != nil || block != original || block.Custom().Fixed() != box || !ok || info.Paint != paint {
+			t.Fatal("fixed input changed", block, err)
+		}
+		fit, err := e.Fill(t.Context(), out, compose.FillRequest{Width: 20, Height: 10, Policy: compose.MostProgress})
+		if err != nil || !fit.Progress() || !fit.Rest().Empty() || calls != n {
+			t.Fatal("fill", fit, calls, err)
+		}
+		if input.Empty() || input.Producer().Valid() || out.Empty() {
+			t.Fatal("production or fitting mutated its input")
+		}
+	}
+}
+
+func TestHookProducerEmptyInput(t *testing.T) {
+	s, _, inputs := hookInputs(t, "")
+	e, p := bindProducer(t, compose.ExecutionConfig{TextService: s}, "empty", inputs, func(r compose.ProduceRequest) (compose.Content, error) {
+		return r.Inputs[0], nil
+	})
+	out, err := e.Produce(t.Context(), p)
+	if err != nil || !out.Valid() || out.Empty() {
+		t.Fatal("empty paragraph", out, err)
+	}
+	done, err := e.Layout(t.Context(), out, compose.LayoutRequest{Width: 20})
+	if err != nil || !done.Rest().Empty() {
+		t.Fatal("exhausted paragraph", done, err)
+	}
+	for _, invalid := range []compose.Content{{}, done.Rest()} {
+		if _, err := compose.NewProducer("invalid", []compose.Content{invalid}, nil); !errors.Is(err, compose.ErrInvalidContent) {
+			t.Fatal("invalid or exhausted input accepted", err)
+		}
+	}
+}
+
+func TestHookProducerFixedAdmission(t *testing.T) {
+	input, box, paint := fixedHookInput(t)
+	wrapped, err := compose.NewBoxContent(box, compose.BlockOptions{Paint: paint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, _, _ := fixedHookInput(t)
+	for _, replacement := range []compose.Content{wrapped, foreign} {
+		e, p := bindProducer(t, compose.ExecutionConfig{}, "replace", []compose.Content{input}, func(r compose.ProduceRequest) (compose.Content, error) {
+			r.Inputs[0] = replacement
+			return r.Inputs[0], nil
+		})
+		if out, err := e.Produce(t.Context(), p); out.Valid() || !errors.Is(err, compose.ErrUnadmittedContent) {
+			t.Fatal("replacement accepted", out, err)
+		}
+	}
+}
+
+func TestHookProducerResponsiveInput(t *testing.T) {
+	input, _, _ := fixedHookInput(t)
+	panel, _ := compose.NewContainer("panel", input)
+	responsive, err := compose.NewContainerContent(panel, compose.BlockOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := compose.FormatterBinding{Container: panel, Callback: compose.FormatterFunc(func(compose.ComposeRequest) (compose.Box, error) {
+		t.Fatal("producer invoked formatter")
+		return compose.Box{}, nil
+	})}
+	for _, tc := range []struct {
+		name           string
+		bound, extract bool
+		want           error
+	}{
+		{"unbound", false, false, layout.ErrInvalidCapability},
+		{"bound", true, false, compose.ErrInvalidContent},
+		{"extracted fixed child", true, true, compose.ErrInvalidContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := compose.ExecutionConfig{}
+			if tc.bound {
+				cfg.Formatters = []compose.FormatterBinding{binding}
+			}
+			called := false
+			e, p := bindProducer(t, cfg, "identity", []compose.Content{responsive}, func(r compose.ProduceRequest) (compose.Content, error) {
+				called = true
+				if tc.extract {
+					return childContent(t, r.Inputs[0], 0), nil
+				}
+				return r.Inputs[0], nil
+			})
+			if out, err := e.Produce(t.Context(), p); out.Valid() || !errors.Is(err, tc.want) || called != tc.bound {
+				t.Fatal(out, err, called)
+			}
+		})
+	}
+}
+
+func TestHookProducerPreparedChild(t *testing.T) {
+	f := newFixture(t, "<p>text</p>")
+	calls := 0
+	extract := func(r compose.ProduceRequest) (compose.Content, error) {
+		calls++
+		return childContent(t, r.Inputs[0], 0), nil
+	}
+	inputs := []compose.Content{f.whole}
+	unbound, p := bindProducer(t, compose.ExecutionConfig{}, "missing", inputs, extract)
+	if out, err := unbound.Produce(t.Context(), p); out.Valid() || !errors.Is(err, compose.ErrInvalidContent) || calls != 0 {
+		t.Fatal("missing service", out, err)
+	}
+	cfg := compose.ExecutionConfig{Services: []*compose.LayoutService{f.service}}
+	e, p := bindProducer(t, cfg, "extract", inputs, extract)
+	out, err := e.Produce(t.Context(), p)
+	if err != nil || calls != 1 || out.Producer() != p.Capability() {
+		t.Fatal("prepared child", out, err)
+	}
+	if _, err := e.Layout(t.Context(), out, compose.LayoutRequest{Width: 100}); err != nil {
+		t.Fatal(err)
+	}
+	f.service.Close()
+	if out, err := e.Produce(t.Context(), p); out.Valid() || !errors.Is(err, compose.ErrClosedService) || calls != 1 {
+		t.Fatal("closed service", out, err)
 	}
 }
 

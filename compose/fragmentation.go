@@ -2,16 +2,21 @@ package compose
 
 import (
 	"context"
-	"errors"
 
 	"github.com/npillmayer/css-box-layout/layout"
 	"github.com/npillmayer/pagelayout/content"
 )
 
-// Fragmenter enumerates the declared legal cuts in finished geometry. It receives
-// no preparation/layout services. Use layout.EnumerateSplits or SplitCuts/SplitAt;
-// the engine checks ownership, fit and exhaustive coverage of the declaration.
+// Fragmenter offers legal cuts in a finished box without preparation or
+// layout services. The fitter checks ownership, fit and coverage of the
+// declared cuts. [layout.EnumerateSplits] implements the standard traversal.
 type Fragmenter interface {
+	// Enumerate calls the visitor synchronously once per fitting cut of
+	// the exact request box. For a complete request offer only the whole
+	// box. Stop immediately on false and return [layout.FitStopped].
+	// Return [layout.FitExhausted] only after offering all fitting cuts,
+	// possibly none. On cancellation, a work limit or another failure,
+	// return [layout.FitFailed] with the cause. Never retain the visitor.
 	Enumerate(context.Context, layout.SplitRequest, func(layout.SplitAlternative) bool) (layout.FitEnumeration, error)
 }
 
@@ -23,19 +28,22 @@ func (f FragmenterFunc) Enumerate(ctx context.Context, q layout.SplitRequest, y 
 	return f(ctx, q, y)
 }
 
-// FragmenterBinding assigns the enumerator for a box's declared capability.
+// FragmenterBinding pairs an enumerator with the exact capability used to
+// declare the cuts. Built-in cuts from [WithVerticalBreaks] need no binding.
 type FragmenterBinding struct {
 	Capability layout.Capability
 	Callback   Fragmenter
 }
 
-// TableBreakSpec names a fragmenter and groups consecutive body rows for splitting.
+// TableBreakSpec identifies a fragmenter by capability. Groups lists
+// positive counts of consecutive body rows covering the entire body.
+// An empty list allows a break after each row.
 type TableBreakSpec = content.TableBreakSpec
 
-// NewTableContent explicitly admits a completed native table for repeated-header
-// fragmentation. It preserves native source identity, original paint and fixed
-// column/cell geometry. Groups declares semantic row grouping; table/body wrappers
-// are not implicit keep-together groups. Supply a per-run FragmenterBinding.
+// NewTableContent admits a completed native table with a repeatable header.
+// It preserves source identity, paint and fixed cell geometry. The row
+// groups in spec determine the legal breaks. Supply a [FragmenterBinding]
+// for spec.Capability when fitting the table or any of its remainders.
 func NewTableContent(box Box, spec TableBreakSpec) (Content, error) {
 	b, err := content.NewTableBlock(box, spec)
 	if err != nil {
@@ -64,7 +72,7 @@ func (r *hookRun) fragment(ctx context.Context, key layout.Capability, q layout.
 	}
 	defer i.expire()
 	status, err = b.Callback.Enumerate(ctx, q, y)
-	err = errors.Join(err, r.err, ctx.Err())
+	err = r.result(ctx, err)
 	if err != nil {
 		status = layout.FitFailed
 	}
@@ -85,10 +93,6 @@ func (e *Execution) EnumerateFragments(ctx context.Context, key layout.Capabilit
 		return layout.FitFailed, err
 	}
 	return status, nil
-}
-
-func (h hookContainers) EnumerateFragments(ctx context.Context, key layout.Capability, q layout.SplitRequest, y func(layout.SplitAlternative) bool) (layout.FitEnumeration, error) {
-	return h.run.fragment(ctx, key, q, y)
 }
 
 var _ layout.FragmenterExecutor = (*Execution)(nil)

@@ -20,21 +20,8 @@ func TestSuppliedTextMatchesSourcePreparation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			b, calls := fontPreparation(t, tc.font)
 			d := load(t, `<body style="font-size:20px;hyphens:none;white-space:`+tc.policy+`;direction:`+tc.direction+`">`+html.EscapeString(tc.text)+`</body>`)
-			p, session, err := content.Prepare(d, b)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer session.Close()
-			sourceService, err := compose.NewLayoutService(p, session, prep.FittingAdapter())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer sourceService.Close()
-			whole, err := compose.NewContent(p, d.Residual().Root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			items, err := whole.Items()
+			src := prepareSource(t, d, b, prep.FittingAdapter())
+			items, err := src.whole.Items()
 			if err != nil || len(items) != 1 {
 				t.Fatal(items, err)
 			}
@@ -42,20 +29,16 @@ func TestSuppliedTextMatchesSourcePreparation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			service, err := compose.NewTextService(b, prep.FittingAdapter())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer service.Close()
-			origin := content.GeneratedOrigin{Name: tc.name, Template: p.Groups()[0].Owner.SourceIdentity()}
-			supplied, err := service.PrepareText(t.Context(), compose.TextRequest{Text: tc.text, Style: p.Groups()[0].TextStyle, Origin: origin})
+			service := textService(t, b, prep.FittingAdapter())
+			origin := content.GeneratedOrigin{Name: tc.name, Template: src.prepared.Groups()[0].Owner.SourceIdentity()}
+			supplied, err := service.PrepareText(t.Context(), compose.TextRequest{Text: tc.text, Style: src.prepared.Groups()[0].TextStyle, Origin: origin})
 			if err != nil {
 				t.Fatal(err)
 			}
 			base := calls.counts()
 			calls.sealed = true
 			for _, width := range []float32{70, 180} {
-				a, err := sourceService.Intrinsic(t.Context(), source, compose.IntrinsicRequest{Width: width})
+				a, err := src.service.Intrinsic(t.Context(), source, compose.IntrinsicRequest{Width: width})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -63,7 +46,7 @@ func TestSuppliedTextMatchesSourcePreparation(t *testing.T) {
 				if err != nil || a != z {
 					t.Fatal("intrinsic mismatch", a, z, err)
 				}
-				left, err := sourceService.Layout(t.Context(), source, compose.LayoutRequest{Width: width})
+				left, err := src.service.Layout(t.Context(), source, compose.LayoutRequest{Width: width})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -71,14 +54,8 @@ func TestSuppliedTextMatchesSourcePreparation(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				lf, err := prep.InspectFragment(extensionFragment(left))
-				if err != nil {
-					t.Fatal(err)
-				}
-				rf, err := prep.InspectFragment(extensionFragment(right))
-				if err != nil {
-					t.Fatal(err)
-				}
+				lf := inspectSelection(t, left)
+				rf := inspectSelection(t, right)
 				lg, _ := lf.Group(lf.Groups()[0])
 				rg, _ := rf.Group(rf.Groups()[0])
 				li, _ := left.Box().Info()

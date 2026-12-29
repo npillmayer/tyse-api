@@ -72,25 +72,6 @@ func (b *warningHeadingFitter) FitGroup(ctx context.Context, h content.GroupHand
 }
 
 func TestColumnsWarningSearchInterrupted(t *testing.T) {
-	f := preparePrefixedWarningColumns(t, columnsWarningStory(false, true))
-	w := f.produceWarning(t)
-	p := f.program(t, w)
-	pair := p.pairs[0]
-	refs := warningTracks(true)
-	narrow := f.directWarning(t, w, refs[1])
-	h := checkAdmonitionHeading(t, f.run.prepared, f.section)
-	backend := &warningHeadingFitter{GroupFitter: p.fitter, group: h.Group}
-	normal := openDocumentColumns(t, pair)
-	e := &columnOffers{Execution: normal}
-	cfg := p.pageConfig(warningColumnCatalog(t), e)
-	cfg.Eligible = columnsPageOrder("wide", "narrow")
-	cfg.Fitter = backend
-	r := startColumnRun(t, cfg)
-	first := r.attempt(t, r.InitialState(), "wide")
-	f.storyPage(t, first, "A")
-	s := first.Successor()
-	f.checkBeforeColumns(t, s)
-	before := s.Info()
 	fault := errors.New("heading backend failed")
 	for _, tc := range []struct {
 		name    string
@@ -103,9 +84,27 @@ func TestColumnsWarningSearchInterrupted(t *testing.T) {
 		{"execution work", layout.ErrWorkLimit, pagelayout.LimitReached, pagelayout.SearchLimited},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			f := preparePrefixedWarningColumns(t, columnsWarningStory(false, true))
+			w := f.produceWarning(t)
+			p := f.program(t, w)
+			pair := p.pairs[0]
+			refs := warningTracks(true)
+			narrow := f.directWarning(t, w, refs[1])
+			h := checkAdmonitionHeading(t, f.run.prepared, f.section)
+			backend := &warningHeadingFitter{GroupFitter: p.fitter, group: h.Group}
+			normal := openDocumentColumns(t, pair)
+			e := &columnOffers{Execution: normal}
+			cfg := p.pageConfig(warningColumnCatalog(t), e)
+			cfg.Eligible = columnsPageOrder("wide", "narrow")
+			cfg.Fitter = backend
+			r := startColumnRun(t, cfg)
+			first := r.attempt(t, r.InitialState(), "wide")
+			f.storyPage(t, first, "A")
+			s := first.Successor()
+			f.checkBeforeColumns(t, s)
+			before := s.Info()
 			// Switch only the test recorder's delegate. The same paginator
 			// owns the checkpoint before C throughout failure and retry.
-			defer func() { backend.fail, e.Execution = nil, normal }()
 			if tc.cause == layout.ErrWorkLimit {
 				// A formatter entry and two service calls would easily fit.
 				// The actual child traversal must consume this budget too.
@@ -131,22 +130,7 @@ func TestColumnsWarningSearchInterrupted(t *testing.T) {
 				}
 				e.trials = nil
 				calls := backend.calls
-				var err error
-				if search {
-					result, failure := r.Paginate(ctx, s)
-					report := result.LastSearch()
-					if result.State() != s || result.Complete() || len(result.Spans()) != 0 || report.Outcome() != tc.outcome ||
-						report.Selected() != nil || report.Incumbent() != nil || report.Stats().NoFit != 0 {
-						t.Fatal("interruption published a sequence or lost the retry state", report.Outcome(), failure)
-					}
-					err = failure
-				} else {
-					out, failure := r.PageAttempt(ctx, s, "narrow")
-					if out.Candidate() != nil || out.Outcome() != 0 {
-						t.Fatal("interruption published a page or NoFit", out.Outcome(), failure)
-					}
-					err = failure
-				}
+				err := r.interruptWarning(t, ctx, s, search, tc.outcome)
 				var page *pagelayout.PaginationError
 				if !errors.As(err, &page) || page.Kind != tc.kind || page.Location.Template != "narrow" ||
 					page.Location.Frame != 1 || page.Location.Channel != "main" || !reflect.DeepEqual(before, s.Info()) {
@@ -173,7 +157,25 @@ func TestColumnsWarningSearchInterrupted(t *testing.T) {
 				t.Fatal("selected a row outside the successful retry")
 			}
 			f.checkWarningRow(t, row, narrow)
+			f.checkWarningPreparation(t, 7)
 		})
 	}
-	f.checkWarningPreparation(t, 7)
+}
+
+func (r columnRun) interruptWarning(t *testing.T, ctx context.Context, s pagelayout.State, search bool, outcome pagelayout.SearchOutcome) error {
+	t.Helper()
+	if !search {
+		out, err := r.PageAttempt(ctx, s, "narrow")
+		if out.Candidate() != nil || out.Outcome() != 0 {
+			t.Fatal("interruption published a page or NoFit", out.Outcome(), err)
+		}
+		return err
+	}
+	result, err := r.Paginate(ctx, s)
+	report := result.LastSearch()
+	if result.State() != s || result.Complete() || len(result.Spans()) != 0 || report.Outcome() != outcome ||
+		report.Selected() != nil || report.Incumbent() != nil || report.Stats().NoFit != 0 {
+		t.Fatal("interruption published a sequence or lost the retry state", report.Outcome(), err)
+	}
+	return err
 }

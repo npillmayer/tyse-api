@@ -389,6 +389,75 @@ func TestValidationBeforeExecutionIncludingExhaustedInput(t *testing.T) {
 	}
 }
 
+func TestServiceValidationOrder(t *testing.T) {
+	f := newFixture(t, "ABC")
+	done := completeLayout(t, f.service, f.whole, 30).Rest()
+	fixed, _, _ := fixedHookInput(t)
+	selected, err := f.service.Layout(t.Context(), fixed, compose.LayoutRequest{Width: 30})
+	if err != nil || !selected.Progress() || !selected.Rest().Empty() {
+		t.Fatal("expected a complete fixed block", selected, err)
+	}
+	before := f.backend.calls
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	// With live sessions, block selection returns its request errors
+	// directly. Measurement wraps them with the operation name.
+	blocks := []compose.Content{fixed, selected.Rest()}
+	for _, input := range blocks {
+		part, err := f.service.Fill(canceled, input, compose.FillRequest{Width: 30, Height: 10})
+		if part.Valid() || err != compose.ErrInvalidRequest {
+			t.Fatal("missing fill policy", part, err)
+		}
+		all, err := f.service.Layout(canceled, input, compose.LayoutRequest{Width: 30})
+		if all.Valid() || err != context.Canceled {
+			t.Fatal("canceled block layout", all, err)
+		}
+		widths, err := f.service.Intrinsic(canceled, input, compose.IntrinsicRequest{Width: -1})
+		var detail *compose.Error
+		if widths != (layout.IntrinsicWidths{}) || !errors.Is(err, compose.ErrInvalidRequest) || !errors.As(err, &detail) || detail.Op != "intrinsic" {
+			t.Fatal("invalid block measure", widths, err)
+		}
+	}
+
+	if err := f.session.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(ctx context.Context, input compose.Content, width float32, want error) {
+		t.Helper()
+		info, _ := input.Info()
+		checkError := func(op string, published bool, err error) {
+			t.Helper()
+			var detail *compose.Error
+			if published || !errors.Is(err, want) || !errors.As(err, &detail) || detail.Op != op || detail.Root != info.Root {
+				t.Fatalf("%s published=%v error=%v, want no output and %v for root %v", op, published, err, want, info.Root)
+			}
+		}
+		part, err := f.service.Fill(ctx, input, compose.FillRequest{Width: width, Height: 10, Policy: compose.MostProgress})
+		checkError("fill", part.Valid(), err)
+		all, err := f.service.Layout(ctx, input, compose.LayoutRequest{Width: width})
+		checkError("layout", all.Valid(), err)
+		widths, err := f.service.Intrinsic(ctx, input, compose.IntrinsicRequest{Width: width})
+		checkError("intrinsic", widths != (layout.IntrinsicWidths{}), err)
+	}
+
+	// Prepared input must belong to this service before request checks.
+	// Cancellation in turn takes precedence over a stale session.
+	check(canceled, compose.Content{}, -1, compose.ErrInvalidContent)
+	for _, input := range []compose.Content{f.whole, done} {
+		check(canceled, input, -1, compose.ErrInvalidRequest)
+		check(canceled, input, 30, context.Canceled)
+		check(t.Context(), input, 30, content.ErrClosedSession)
+	}
+	// A custom block checks the service's sessions before its own request.
+	for _, input := range blocks {
+		check(canceled, input, -1, content.ErrClosedSession)
+	}
+	if f.backend.calls != before {
+		t.Fatal("failed validation reached the backend")
+	}
+}
+
 func assertFillError(t *testing.T, s *compose.LayoutService, ctx context.Context, input compose.Content, req compose.FillRequest, want error) {
 	t.Helper()
 	got, err := s.Fill(ctx, input, req)

@@ -45,26 +45,9 @@ func (f *realHookColumns) Intrinsic(r compose.MeasureRequest) (layout.IntrinsicW
 func TestRealFontExtensionHooksRetainSourceAndGeneratedOutput(t *testing.T) {
 	backend, calls := boxPreparation(t)
 	doc := load(t, `<body style="font-size:20px;hyphens:none;color:#234567"><section style="width:80px">Fixed source text.</section><p>TAIL</p></body>`)
-	p, session, err := content.Prepare(doc, backend)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer session.Close()
-	sourceService, err := compose.NewLayoutService(p, session, prep.FittingAdapter())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sourceService.Close()
-	whole, err := compose.NewContent(p, doc.Residual().Root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	css := extensionChild(t, whole, 0)
-	textService, err := compose.NewTextService(backend, prep.FittingAdapter())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer textService.Close()
+	src := prepareSource(t, doc, backend, prep.FittingAdapter())
+	css := extensionChild(t, src.whole, 0)
+	text := textService(t, backend, prep.FittingAdapter())
 	producer, err := compose.NewProducer("caption", nil, map[string]string{"text": "A supplied caption with several words."})
 	if err != nil {
 		t.Fatal(err)
@@ -72,9 +55,9 @@ func TestRealFontExtensionHooksRetainSourceAndGeneratedOutput(t *testing.T) {
 	productions := 0
 	callback := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
 		productions++
-		return r.Services.PrepareText(compose.TextRequest{Text: r.Parameters["text"], Style: p.Groups()[0].TextStyle, Origin: compose.GeneratedOrigin{Name: "caption", Template: cssSource(css)}})
+		return r.Services.PrepareText(compose.TextRequest{Text: r.Parameters["text"], Style: src.prepared.Groups()[0].TextStyle, Origin: compose.GeneratedOrigin{Name: "caption", Template: cssSource(css)}})
 	})
-	generator, err := compose.NewExecution(compose.ExecutionConfig{TextService: textService, Producers: []compose.ProducerBinding{{Producer: producer, Callback: callback}}})
+	generator, err := compose.NewExecution(compose.ExecutionConfig{TextService: text, Producers: []compose.ProducerBinding{{Producer: producer, Callback: callback}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +73,7 @@ func TestRealFontExtensionHooksRetainSourceAndGeneratedOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	formatter := &realHookColumns{}
-	executor, err := compose.NewExecution(compose.ExecutionConfig{Services: []*compose.LayoutService{sourceService, textService}, Formatters: []compose.FormatterBinding{{Container: container, Callback: formatter}}})
+	executor, err := compose.NewExecution(compose.ExecutionConfig{Services: []*compose.LayoutService{src.service, text}, Formatters: []compose.FormatterBinding{{Container: container, Callback: formatter}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,43 +98,17 @@ func TestRealFontExtensionHooksRetainSourceAndGeneratedOutput(t *testing.T) {
 	if left.Width != 80 || ai.Width <= 120 || ai.Height <= zi.Height || productions != 1 || calls.counts() != base {
 		t.Fatal("source sizing/reuse", left, ai, zi, calls.counts())
 	}
-	proof := func(box layout.Box) [][]*render.ParagraphProof {
-		var proofs [][]*render.ParagraphProof
-		err := layout.WalkBox(box, func(v layout.BoxVisit) error {
-			attachment, err := v.Box.Attachment()
-			if err != nil {
-				return err
-			}
-			if attachment.Payload == nil {
-				return nil
-			}
-			f, err := content.BoxFragment(v.Box)
-			if err != nil {
-				return err
-			}
-			frozen, err := prep.InspectFragment(f)
-			if err != nil {
-				return err
-			}
-			proofs = append(proofs, realFragmentProofs(t, frozen))
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return proofs
-	}
-	before := proof(a)
+	before := hookProofs(t, a)
 	if len(before) != 2 {
 		t.Fatal("missing CSS/generated retained output")
 	}
 	if err := executor.Close(); err != nil {
 		t.Fatal(err)
 	}
-	sourceService.Close()
-	textService.Close()
-	session.Close()
-	if !reflect.DeepEqual(before, proof(a)) || calls.counts() != base {
+	src.service.Close()
+	text.Close()
+	src.session.Close()
+	if !reflect.DeepEqual(before, hookProofs(t, a)) || calls.counts() != base {
 		t.Fatal("closed hook output reopened services")
 	}
 }
@@ -159,4 +116,32 @@ func TestRealFontExtensionHooksRetainSourceAndGeneratedOutput(t *testing.T) {
 func cssSource(c compose.Content) layout.BoxSourceRef {
 	info, _ := c.Info()
 	return info.Root.SourceIdentity()
+}
+
+func hookProofs(t *testing.T, box layout.Box) [][]*render.ParagraphProof {
+	t.Helper()
+	var proofs [][]*render.ParagraphProof
+	err := layout.WalkBox(box, func(v layout.BoxVisit) error {
+		attachment, err := v.Box.Attachment()
+		if err != nil {
+			return err
+		}
+		if attachment.Payload == nil {
+			return nil
+		}
+		f, err := content.BoxFragment(v.Box)
+		if err != nil {
+			return err
+		}
+		frozen, err := prep.InspectFragment(f)
+		if err != nil {
+			return err
+		}
+		proofs = append(proofs, realFragmentProofs(t, frozen))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proofs
 }

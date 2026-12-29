@@ -2,7 +2,6 @@ package integration_test
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -206,13 +205,7 @@ func TestResponsiveDocumentProof(t *testing.T) {
 	if proof != drawCatalogue(t, wide, narrow, winner) || before != w.calls.counts() || fits != w.fitter.calls || callbacks != *formatter {
 		t.Fatal("replay changed glyphs or invoked a layout service")
 	}
-	if path := os.Getenv("TYSE_API_RESPONSIVE_DOCUMENT_PROOF"); path != "" {
-		if err := os.WriteFile(path, []byte(proof), 0644); err != nil {
-			t.Fatal(err)
-		}
-	} else if want, err := os.ReadFile("../../compose/testdata/proof/responsive-document.svg"); err != nil || string(want) != proof {
-		t.Fatal("responsive document SVG proof changed", err)
-	}
+	checkSVG(t, "responsive-document.svg", "TYSE_API_RESPONSIVE_DOCUMENT_PROOF", []byte(proof))
 }
 
 type catalogueRange struct {

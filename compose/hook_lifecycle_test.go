@@ -3,6 +3,7 @@ package compose_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,6 +12,121 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 	"github.com/npillmayer/tyse-api/compose"
 )
+
+func TestHookFailureReporting(t *testing.T) {
+	cause := errors.New("distinctive producer failure")
+	e, p := bindProducer(t, compose.ExecutionConfig{}, "broken", nil, func(compose.ProduceRequest) (compose.Content, error) {
+		return compose.Content{}, cause
+	})
+	out, err := e.Produce(t.Context(), p)
+	var ext *layout.ExtensionError
+	if out.Valid() || !errors.Is(err, cause) || !errors.As(err, &ext) || ext.Capability != p.Capability() || ext.Op != "produce" {
+		t.Fatal("producer failure", out, err)
+	}
+	if strings.Count(err.Error(), cause.Error()) != 1 {
+		t.Fatalf("expected one report of the failure, got %q", err)
+	}
+}
+
+// A callback can return a non-comparable error value.
+type hookFailure []string
+
+func (e hookFailure) Error() string { return strings.Join(e, " ") }
+
+func TestHookNestedFailureReporting(t *testing.T) {
+	inner, _ := compose.NewProducer("inner", nil, nil)
+	for _, mode := range []string{"forward", "ignore", "separate", "non-comparable", "ignored service failure"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			first := errors.New("same description")
+			second := errors.New(first.Error())
+			fail := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
+				if mode == "ignored service failure" {
+					first = layout.ErrUnsupportedCapability
+					return r.Services.PrepareText(labelRequest("no text service"))
+				}
+				return compose.Content{}, first
+			})
+			cfg := compose.ExecutionConfig{Producers: []compose.ProducerBinding{{Producer: inner, Callback: fail}}}
+			e, outer := bindProducer(t, cfg, "outer", nil, func(r compose.ProduceRequest) (compose.Content, error) {
+				_, err := r.Services.Produce(inner)
+				switch mode {
+				case "forward":
+					return compose.Content{}, fmt.Errorf("forwarded: %w", err)
+				case "ignore", "ignored service failure":
+					return compose.Content{}, nil
+				case "separate":
+					cancel()
+					return compose.Content{}, second
+				default:
+					return compose.Content{}, hookFailure{"callback", "error"}
+				}
+			})
+			out, err := e.Produce(ctx, outer)
+			var top, nested *layout.ExtensionError
+			if out.Valid() || !errors.Is(err, first) || !errors.As(err, &top) || top.Capability != outer.Capability() ||
+				!errors.As(top.Err, &nested) || nested.Capability != inner.Capability() {
+				t.Fatal("lost producer context", out, err)
+			}
+			want := 1
+			if mode == "separate" {
+				want = 2
+				if !errors.Is(err, second) || !errors.Is(err, context.Canceled) || strings.Count(err.Error(), context.Canceled.Error()) != 1 {
+					t.Fatal("independent failures", err)
+				}
+			}
+			var other hookFailure
+			if strings.Count(err.Error(), first.Error()) != want || (mode == "non-comparable" && !errors.As(err, &other)) {
+				t.Fatal("wrong causes", err)
+			}
+		})
+	}
+}
+
+func TestHookProducerFixedNativeRollback(t *testing.T) {
+	input, _, _ := fixedHookInput(t)
+	inner, err := compose.NewProducer("fixed", []compose.Content{input}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
+		return r.Inputs[0], nil
+	})
+	s, backend, _ := hookInputs(t)
+	cfg := compose.ExecutionConfig{TextService: s, Producers: []compose.ProducerBinding{{Producer: inner, Callback: pass}}}
+	var prepared, nested compose.Content
+	e, outer := bindProducer(t, cfg, "outer", nil, func(r compose.ProduceRequest) (compose.Content, error) {
+		var err error
+		prepared, err = r.Services.PrepareText(labelRequest("temporary"))
+		if err != nil {
+			return compose.Content{}, err
+		}
+		nested, err = r.Services.Produce(inner)
+		return nested, err
+	})
+	out, err := e.Produce(t.Context(), outer)
+	if err != nil || out.Producer() != outer.Capability() || nested.Producer() != inner.Capability() || input.Producer().Valid() {
+		t.Fatal("nested attribution", out, nested, err)
+	}
+	prior := prepared
+	before := backend.releases
+	native, err := e.ProduceContent(t.Context(), outer.Capability())
+	var ext *layout.ExtensionError
+	if native.Valid() || !errors.Is(err, compose.ErrInvalidContent) || !errors.As(err, &ext) || ext.Capability != outer.Capability() || ext.Op != "produce" {
+		t.Fatal("native result", native, err)
+	}
+	if backend.releases != before+1 {
+		t.Fatal("native rejection did not release its preparation")
+	}
+	q := compose.LayoutRequest{Width: 100}
+	if _, err := s.Layout(t.Context(), prepared, q); !errors.Is(err, compose.ErrInvalidContent) {
+		t.Fatal("failed preparation still executable", err)
+	}
+	if _, err := s.Layout(t.Context(), prior, q); err != nil {
+		t.Fatal("earlier preparation damaged", err)
+	}
+}
 
 func TestHookNestedProducerRollbackAndCleanupCauses(t *testing.T) {
 	cleanup := errors.New("cleanup failed")

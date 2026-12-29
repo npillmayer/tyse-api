@@ -23,6 +23,7 @@ import (
 	"github.com/npillmayer/typography/render"
 	renderot "github.com/npillmayer/typography/render/adapter/opentype"
 	"github.com/npillmayer/typography/style"
+	"github.com/npillmayer/tyse-api/compose"
 )
 
 // Each fixture owns one serial preparation backend. Sealing the counters
@@ -35,6 +36,29 @@ type services struct {
 
 func (s *services) counts() [5]int {
 	return [5]int{s.shapes, s.factories, s.coverage, s.finishes, s.discoveries}
+}
+
+type boxFitter struct {
+	content.GroupFitter
+	sealed          bool
+	calls, measures int // calls includes both fitting and measurement
+}
+
+func (f *boxFitter) FitGroup(ctx context.Context, h content.GroupHandle, r content.GroupFitRequest, yield func(layout.ParagraphAlternative) bool) (layout.FitEnumeration, error) {
+	if f.sealed {
+		return layout.FitFailed, errors.New("fitting after closure")
+	}
+	f.calls++
+	return f.GroupFitter.FitGroup(ctx, h, r, yield)
+}
+
+func (f *boxFitter) MeasureGroup(ctx context.Context, h content.GroupHandle, r content.InlineMeasureRequest) (layout.IntrinsicWidths, error) {
+	if f.sealed {
+		return layout.IntrinsicWidths{}, errors.New("measurement after closure")
+	}
+	f.calls++
+	f.measures++
+	return f.GroupFitter.(content.GroupMeasurer).MeasureGroup(ctx, h, r)
 }
 
 type shapeCall struct {
@@ -115,6 +139,44 @@ func load(t *testing.T, source string) *content.Document {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// A source service borrows its session. Tests can close both before
+// replay. Cleanup also releases them when a trial fails early.
+type sourceFixture struct {
+	prepared *content.PreparedSnapshot
+	session  *content.PreparationSession
+	service  *compose.LayoutService
+	whole    compose.Content
+}
+
+func prepareSource(t *testing.T, doc *content.Document, backend *prep.Backend, fitter content.GroupFitter) sourceFixture {
+	t.Helper()
+	p, session, err := content.Prepare(doc, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	service, err := compose.NewLayoutService(p, session, fitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { service.Close() })
+	whole, err := compose.NewContent(p, doc.Residual().Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sourceFixture{p, session, service, whole}
+}
+
+func textService(t *testing.T, backend *prep.Backend, fitter content.GroupFitter) *compose.LayoutService {
+	t.Helper()
+	service, err := compose.NewTextService(backend, fitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { service.Close() })
+	return service
 }
 
 func fitRequest(width, height float32, continuation content.FitContinuation) prep.FitRequest {

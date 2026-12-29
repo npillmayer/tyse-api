@@ -87,7 +87,7 @@ The engine now knows everything it needs to know about the desired organization 
 
 ## 2. What would the extension implementation look like?
 
-We already have an excellent starting point in [compose/hooks.go](/Users/npi/prg/go/tyse-api/compose/hooks.go).
+We already have an excellent starting point in [compose/hooks.go](../compose/hooks.go).
 
 ```go
 type ProduceRequest struct {
@@ -268,7 +268,7 @@ Both are valuable operations. The extension author chooses when to commit to geo
 
 ## 5. What would a composed `Content` actually contain?
 
-Our existing [Content implementation](/Users/npi/prg/go/tyse-api/compose/content.go) already accommodates several kinds of material and even contains a provision for logical children.
+Our existing [Content implementation](../compose/content.go) already accommodates several kinds of material and even contains a provision for logical children.
 
 ```go
 type Content struct {

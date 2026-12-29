@@ -49,96 +49,113 @@ func checkWarningFailure(t *testing.T, pair arrangement, err, cause error, stage
 	}
 }
 
-func TestColumnsWarningFailures(t *testing.T) {
+// Each failure gets its own document, probe and execution. Only the
+// failed call and its successful retry share the issued warning.
+type warningFailureTrial struct {
+	warningColumnFixture
+	warning   compose.Content
+	program   columnsProgram
+	pair      arrangement
+	control   warningRowControl
+	probe     *substituteWarning
+	execution *compose.Execution
+}
+
+func newWarningFailureTrial(t *testing.T) warningFailureTrial {
+	t.Helper()
 	f := preparePrefixedWarningColumns(t, columnsWarningStory(false, false))
 	warning := f.produceWarning(t)
-	rest := f.checkWarningSplit(t, warning)
 	p := f.program(t, warning)
 	pair := p.pairs[0]
 	control := f.directWarning(t, warning, warningTracks(true)[0])
-	width := control.ref.width
-	req := content.FitRequest{Width: width, Complete: true}
 	probe := &substituteWarning{TwoColumns: pair.binding.Callback.(TwoColumns)}
 	pair.binding.Callback = probe
-	e := openDocumentColumns(t, pair)
-	retry := func(t *testing.T) compose.Box {
-		t.Helper()
-		probe.substitute = compose.Content{}
-		w, err := p.measure(t.Context(), e, width)
-		if err != nil || w != warningColumnBounds() {
-			t.Fatal("failed to retry measurement", w, err)
-		}
-		row := f.selectedColumns(t, p.complete(t, e, width))
-		f.checkWarningRow(t, row, control)
-		return row
+	return warningFailureTrial{
+		warningColumnFixture: f, warning: warning, program: p, pair: pair,
+		control: control, probe: probe, execution: openDocumentColumns(t, pair),
 	}
-	reject := func(t *testing.T, execution *compose.Execution, cause error) {
-		t.Helper()
-		w, err := p.measure(t.Context(), execution, width)
-		if w != (layout.IntrinsicWidths{}) {
-			t.Fatal("failed measurement published bounds", w)
-		}
-		checkWarningFailure(t, pair, err, cause, content.StageMeasurement)
-		all, err := p.fit(t.Context(), execution, req)
-		if all != nil {
-			t.Fatal("failed layout published a selection")
-		}
-		checkWarningFailure(t, pair, err, cause, content.StageFitting)
-	}
+}
 
-	// Same visible marker and inputs, different capability. Registering
-	// the direct execution here would also reenter the active session.
-	other, err := f.arrange(warning)
-	if err != nil {
-		t.Fatal(err)
+func (f warningFailureTrial) request() content.FitRequest {
+	return content.FitRequest{Width: f.control.ref.width, Complete: true}
+}
+
+func (f warningFailureTrial) retry(t *testing.T) compose.Box {
+	t.Helper()
+	f.probe.substitute = compose.Content{}
+	width := f.control.ref.width
+	w, err := f.program.measure(t.Context(), f.execution, width)
+	if err != nil || w != warningColumnBounds() {
+		t.Fatal("failed to retry measurement", w, err)
 	}
+	row := f.selectedColumns(t, f.program.complete(t, f.execution, width))
+	f.checkWarningRow(t, row, f.control)
+	return row
+}
+
+func (f warningFailureTrial) reject(t *testing.T, execution *compose.Execution, cause error) {
+	t.Helper()
+	w, err := f.program.measure(t.Context(), execution, f.control.ref.width)
+	if w != (layout.IntrinsicWidths{}) {
+		t.Fatal("failed measurement published bounds", w)
+	}
+	checkWarningFailure(t, f.pair, err, cause, content.StageMeasurement)
+	all, err := f.program.fit(t.Context(), execution, f.request())
+	if all != nil {
+		t.Fatal("failed layout published a selection")
+	}
+	checkWarningFailure(t, f.pair, err, cause, content.StageFitting)
+}
+
+func TestColumnsWarningFailures(t *testing.T) {
+	t.Run("missing formatter", func(t *testing.T) {
+		f := newWarningFailureTrial(t)
+		f.rejectBinding(t, openDocumentColumns(t), layout.ErrInvalidCapability)
+	})
+	t.Run("different binding", func(t *testing.T) {
+		f := newWarningFailureTrial(t)
+		// Same visible marker and inputs, different capability.
+		other, err := f.arrange(f.warning)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.rejectBinding(t, openDocumentColumns(t, other), layout.ErrInvalidCapability)
+	})
+	t.Run("active document service", func(t *testing.T) {
+		f := newWarningFailureTrial(t)
+		f.rejectBinding(t, f.open(t, f.pair), content.ErrSessionBusy)
+	})
+
 	for _, tc := range []struct {
 		name      string
-		execution *compose.Execution
-		want      error
+		bindError error
+		replace   func(*testing.T, warningFailureTrial) compose.Content
 	}{
-		{"missing formatter", openDocumentColumns(t), layout.ErrInvalidCapability},
-		{"different binding", openDocumentColumns(t, other), layout.ErrInvalidCapability},
-		{"active document service", f.open(t, pair), content.ErrSessionBusy},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			before := f.counts()
-			probe.measure, probe.layouts = nil, nil
-			reject(t, tc.execution, tc.want)
-			if probe.measure != nil || probe.layouts != nil {
-				t.Fatal("invalid binding reached the formatter")
+		{"raw section", content.ErrInvalidPreparation, func(_ *testing.T, f warningFailureTrial) compose.Content {
+			return f.section.block
+		}},
+		{"heading alone", compose.ErrUnadmittedContent, func(t *testing.T, f warningFailureTrial) compose.Content {
+			return extensionChild(t, f.warning, 0)
+		}},
+		{"P2 alone", compose.ErrUnadmittedContent, func(_ *testing.T, f warningFailureTrial) compose.Content {
+			return f.paragraphs[1]
+		}},
+		{"P2 remainder", compose.ErrUnadmittedContent, func(t *testing.T, f warningFailureTrial) compose.Content {
+			return f.checkWarningSplit(t, f.warning)
+		}},
+		{"fresh extraction", content.ErrInvalidPreparation, func(t *testing.T, f warningFailureTrial) compose.Content {
+			fresh, err := f.host.arguments()
+			if err != nil {
+				t.Fatal(err)
 			}
-			f.checkCalls(t, "rejected execution", before)
-			retry(t)
-		})
-	}
-
-	items, err := warning.Items()
-	if err != nil {
-		t.Fatal(err)
-	}
-	heading, err := items[0].Content()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fresh, err := f.host.arguments()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name        string
-		replacement compose.Content
-		bindError   error
-	}{
-		{"raw section", f.section.block, content.ErrInvalidPreparation},
-		{"heading alone", heading, compose.ErrUnadmittedContent},
-		{"P2 alone", f.paragraphs[1], compose.ErrUnadmittedContent},
-		{"P2 remainder", rest, compose.ErrUnadmittedContent},
-		{"fresh extraction", fresh[0], content.ErrInvalidPreparation},
+			return fresh[0]
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			f := newWarningFailureTrial(t)
+			replacement := tc.replace(t, f)
 			before := f.counts()
-			wrong, err := f.arrange(tc.replacement)
+			wrong, err := f.arrange(replacement)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -149,20 +166,33 @@ func TestColumnsWarningFailures(t *testing.T) {
 			checkColumnFailure(t, wrong, err, tc.bindError)
 			f.checkCalls(t, "failed binding", before)
 
-			probe.substitute = tc.replacement
-			reject(t, e, compose.ErrUnadmittedContent)
+			f.probe.substitute = replacement
+			f.reject(t, f.execution, compose.ErrUnadmittedContent)
 			before.measures += 5
 			before.fits += 5
 			f.checkCalls(t, "ignored substitution error", before)
-			if !errors.Is(probe.measure.Check(), compose.ErrExpiredInvocation) || !errors.Is(probe.layouts.Check(), compose.ErrExpiredInvocation) {
+			if !errors.Is(f.probe.measure.Check(), compose.ErrExpiredInvocation) || !errors.Is(f.probe.layouts.Check(), compose.ErrExpiredInvocation) {
 				t.Fatal("failed callback retained its services")
 			}
-			retry(t)
+			f.retry(t)
 		})
 	}
+	checkInterruptedWarningLayout(t)
+}
 
-	stale := retry(t).Children()[0].Box
-	saved := probe.layouts
+func (f warningFailureTrial) rejectBinding(t *testing.T, execution *compose.Execution, cause error) {
+	t.Helper()
+	before := f.counts()
+	f.reject(t, execution, cause)
+	if f.probe.measure != nil || f.probe.layouts != nil {
+		t.Fatal("invalid binding reached the formatter")
+	}
+	f.checkCalls(t, "rejected execution", before)
+	f.retry(t)
+}
+
+func checkInterruptedWarningLayout(t *testing.T) {
+	t.Helper()
 	for _, tc := range []struct {
 		name string
 		want error
@@ -172,17 +202,20 @@ func TestColumnsWarningFailures(t *testing.T) {
 		{"cancel after layout", context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			f := newWarningFailureTrial(t)
+			stale := f.retry(t).Children()[0].Box
+			saved := f.probe.layouts
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			bad := pair
+			bad := f.pair
 			bad.binding.Callback = compose.FormatterFunc(func(r compose.ComposeRequest) (compose.Box, error) {
-				row, err := probe.Compose(r)
+				row, err := f.probe.Compose(r)
 				if err != nil {
 					return compose.Box{}, err
 				}
 				switch tc.want {
 				case compose.ErrExpiredInvocation:
-					return saved.Layout(r.Items[0], compose.LayoutRequest{Width: control.ref.track})
+					return saved.Layout(r.Items[0], compose.LayoutRequest{Width: f.control.ref.track})
 				case content.ErrIncompleteComposition:
 					parts := row.Children()
 					return compose.HBox(stale, parts[1].Box, parts[2].Box)
@@ -191,15 +224,15 @@ func TestColumnsWarningFailures(t *testing.T) {
 					return row, nil
 				}
 			})
-			all, err := p.fit(ctx, openDocumentColumns(t, bad), req)
+			all, err := f.program.fit(ctx, openDocumentColumns(t, bad), f.request())
 			if all != nil {
 				t.Fatal("failed invocation published a row")
 			}
-			checkWarningFailure(t, pair, err, tc.want, content.StageFitting)
-			if !errors.Is(probe.layouts.Check(), compose.ErrExpiredInvocation) {
+			checkWarningFailure(t, f.pair, err, tc.want, content.StageFitting)
+			if !errors.Is(f.probe.layouts.Check(), compose.ErrExpiredInvocation) {
 				t.Fatal("view remained live after failure")
 			}
-			retry(t)
+			f.retry(t)
 		})
 	}
 }

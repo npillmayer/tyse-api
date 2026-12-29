@@ -1,0 +1,21 @@
+digraph FlowTrials {
+    rankdir=LR
+    graph [bgcolor="#ffffff", pad=0.20, nodesep=0.32, ranksep=0.48]
+    node [shape=box, style="rounded,filled", margin="0.18,0.12",
+          fontname="Helvetica", fontsize=14, fontcolor="#172d47",
+          color="#8ca6c3", fillcolor="#eff5fc", penwidth=1.2]
+    edge [fontname="Helvetica", fontsize=12, fontcolor="#344f6d",
+          color="#617c99", penwidth=1.2, arrowsize=0.75]
+
+    original [label=<<B>Original queue</B><BR/>20 · 30 · 40 px>]
+    short [label=<<B>Trial A</B><BR/>Place 20 px>, color="#a9acbc", fillcolor="#f4f4f7"]
+    exact [label=<<B>Trial B</B><BR/>Place 20 + 30 px>,
+           color="#4d9d89", fillcolor="#e2f5ee"]
+    keep [label=<<B>Original queue</B><BR/>20 · 30 · 40 px>]
+    next [label=<<B>Next queue</B><BR/>40 px>]
+
+    original -> short [label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="4"><TR><TD>100 × 40 px</TD></TR></TABLE>>]
+    original -> exact [label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="4"><TR><TD>100 × 50 px</TD></TR></TABLE>>]
+    short -> keep [label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="4"><TR><TD>Discard trial</TD></TR></TABLE>>, style=dashed]
+    exact -> next [label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="4"><TR><TD>Accept(original)</TD></TR></TABLE>>, color="#36846e"]
+}

@@ -7,6 +7,7 @@ import (
 )
 
 // Paragraph declares unprepared text and its spacing for [content.NewStructure].
+// SpaceBefore is the finite, nonnegative top margin in CSS pixels.
 type Paragraph = content.StructuredParagraph
 
 // Paragraphs groups paragraphs in reading order with ordinary paragraph breaks.

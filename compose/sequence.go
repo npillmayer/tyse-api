@@ -42,6 +42,9 @@ type sequenceDeclaration struct {
 	keeps   []layout.ParagraphKeep
 }
 
+// Both document bindings and checked children use this path. Validate
+// the callback's exact handles before conversion to native inputs, which
+// can share the same source boxes across different invocations.
 func (i *invocation) produceSequence(host Content, b ProducerBinding) (sequenceDeclaration, error) {
 	scope := &sequenceScope{i: i, id: &sequenceIdentity{}}
 	// Issue a new handle even when the same producer runs again on this
@@ -163,6 +166,7 @@ func (s *sequenceScope) build(parts []Content, keepTogether bool) (Content, erro
 		}
 	}
 	if keepTogether {
+		// One outer keep covers all inner ranges. End is exclusive.
 		keeps = []layout.ParagraphKeep{{Start: 0, End: len(leaves)}}
 	}
 	return Content{&contentData{
@@ -170,6 +174,9 @@ func (s *sequenceScope) build(parts []Content, keepTogether bool) (Content, erro
 	}}, nil
 }
 
+// Intermediate groups may cover only part of the host. The final group
+// must restore the exact reading order, with the host's own heading kept
+// with the first authored block so it cannot be stranded at a page break.
 func (s *sequenceScope) checkResult(out Content) error {
 	if !out.Valid() || out.data.sequence != s.id {
 		if s.issued(out) {

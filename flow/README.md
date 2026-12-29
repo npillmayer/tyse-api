@@ -8,59 +8,86 @@ with `content.LoadOptions.ResolveBox`. For a warning that wraps at each width,
 [bind a formatter](../compose/README.md#reflow-a-warning-in-a-document)
 with `content.LoadOptions.ResolveContainer`. The paginator owns placement
 and continuation. Accepting a `BlockFlow` trial advances only that queue.
-
-```go
-import "github.com/npillmayer/tyse-api/flow"
-```
+See [how acceptance handles partial entries](../doc/FRAGMENTATION.md#caller-managed-blockflow-acceptance).
 
 ## Try a region
 
-Start with a `registers.Register[content.Block]` in reading order. Obtain entries
-from [`content.NewBlock`](../../pagelayout/content/block.go) or use
-[`Content.FlowBlock`](../compose/README.md#custom-block-flow) on a custom
-entry prepared with `compose`. Each entry needs its own source identity.
+Import `github.com/npillmayer/tyse-api/flow`. Append entries in reading
+order to a `registers.Register[content.Block]` using
+[`content.NewBlock`](../../pagelayout/content/block.go) or
+[`Content.FlowBlock`](../compose/README.md#custom-block-flow). Each entry
+needs its own source identity. Call `NewBlockFlow` even for an empty queue.
 
-The [executable example](example_test.go) uses blocks 20, 30 and 40 CSS pixels
-high. A 50-pixel receiver can take the first two. The original queue still
-contains all three, so the caller can try a different height.
+Run [ExampleBlockFlow](example_test.go) from the `tyse-api` module root.
+It builds three fixed blocks, each 100 CSS pixels wide, with heights
+20, 30 and 40. No font files are needed.
+
+```sh
+GOWORK=off go test -mod=readonly ./flow -run '^ExampleBlockFlow$' -count=1 -v
+```
+
+Here `queue` is the register built by the example. This excerpt uses
+`context`, `fmt`, `github.com/npillmayer/pagelayout/content` and `flow`.
+A region 50 px high takes the first two blocks.
 
 ```go
-state, err := flow.NewBlockFlow(queue)
+original, err := flow.NewBlockFlow(queue)
 if err != nil {
-    return err
+	panic(err)
 }
 space := content.BlockRequest{Width: 100, Height: 50}
-trial, err := flow.FillBlockFlow(ctx, state, space, nil)
+trial, err := flow.FillBlockFlow(context.Background(), original, space, nil)
 if err != nil {
-    return err
+	panic(err)
 }
 if trial.Progress() {
-    state, err = trial.Accept(state)
-    if err != nil {
-        return err
-    }
-    // Keep trial.Box() for painting. Use state for the next receiver.
-    fmt.Println("Remaining", state.Register().Len())
+	next, err := trial.Accept(original)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("Placed", trial.Count())
+	fmt.Println("Remaining", next.Register().Len())
+	fmt.Println("Original", original.Register().Len())
 }
 ```
 
-Fixed entries need no formatter. For responsive entries, pass the bound
-container executor as the last argument. For a table with a declared
-fragmenter, also supply `space.Fragments`. See the
-[repeated header example](../compose/README.md#repeated-table-headers).
+Go checks the following output.
+
+```text
+Placed 2
+Remaining 1
+Original 3
+```
 
 ## Choose a trial
 
-- `FillBlockFlow` selects the most logical progress after complete enumeration.
-  `EnumerateBlockFlow` lets you compare fitting alternatives, including shorter
-  prefixes. A visitor can stop early. Check the returned status and error.
-- `Progress()` includes a partial entry or a zero-height completion. `Count()`
-  counts only completed entries. When nothing fits, keep the original queue.
-- `Accept` checks the exact input version. Accepting the same trial against its
-  original version again returns the same suffix. Applying it to a different
-  version returns `ErrBlockFlowSelection`.
-- A split leaves its exact fixed remainder at the front of the new queue.
-  A wider receiver preserves that interior. A narrower one may have no fit.
+Try a height of 40 px first and only the first block fits. To retry, pass
+`original` to `FillBlockFlow` again. Keep the chosen trial's `Box()` for
+painting and pass the version returned by `Accept` to the next region.
 
-Keep the original version to reject a trial. A finished box alone carries no
-authority to advance this queue or any document register.
+![Discarding a 40 px trial leaves all three entries. Accepting the 50 px trial leaves the 40 px block.](../doc/diagrams/flow-trials.svg)
+
+[Graphviz source](../doc/diagrams/flow-trials.dot)
+
+- Give `FillBlockFlow` a finite rectangle and leave `Complete` false.
+  It selects the most logical progress after complete enumeration. To
+  compare shorter prefixes, use `EnumerateBlockFlow`. Returning false from
+  the visitor gives `layout.FitStopped`. Check for a nil error and
+  `layout.FitExhausted` before relying on an exhaustive comparison.
+- Check `Progress()` before painting. A partial first entry can give
+  `Count() == 0`. Completing a zero-height entry also makes progress.
+  If nothing fits, retry the same queue with more space. On error,
+  discard the invalid selection.
+- `Accept` requires the exact input version. Repeating it on that version
+  gives the same result. Even rebuilding the same register with
+  `NewBlockFlow` creates a different version and causes
+  `ErrBlockFlowSelection` if used with the old trial.
+- After a [split](block_split_test.go), the fixed remainder is at the
+  front of the returned queue, ahead of any later entries. A wider region
+  preserves that interior. A narrower one may have no fit.
+
+For fixed blocks the last argument to `FillBlockFlow` can be `nil`. For
+[responsive blocks](../compose/README.md#try-two-column-layouts), supply
+the bound executor. For a [table with a fragmenter](../compose/README.md#repeated-table-headers),
+also set `space.Fragments`. To fit just a prepared paragraph, use
+[`LayoutService.Fill`](../compose/README.md#fill-and-carry-exact-remainders).

@@ -1,0 +1,24 @@
+digraph WarningInColumns {
+    graph [bgcolor="#ffffff", pad=0.20, nodesep=0.32, ranksep=0.48]
+    node [shape=box, style="rounded,filled", margin="0.18,0.12",
+          fontname="Helvetica", fontsize=14, fontcolor="#172d47",
+          color="#8ca6c3", fillcolor="#eff5fc", penwidth=1.2]
+    edge [fontname="Helvetica", fontsize=12, fontcolor="#344f6d",
+          color="#617c99", penwidth=1.2, arrowsize=0.75]
+
+    title [label=<<B>Prefix()</B><BR/>Prepared heading>]
+    body [label=<<B>Warning section</B><BR/>Three authored paragraphs>]
+    warning [label=<<B>ProduceSequenceChild</B><BR/>Keep the heading with paragraph 1>,
+             color="#c79535", fillcolor="#fff4d9"]
+    sibling [label=<<B>Second block</B><BR/>From the same panel>]
+    { rank=same; warning; sibling }
+    panel [label=<<B>NewContainer</B><BR/>Both whole children in source order>]
+    binding [label=<<B>BindInterior</B><BR/>One binding for the panel>,
+             color="#4d9d89", fillcolor="#e2f5ee"]
+
+    title -> warning
+    body -> warning
+    warning -> panel [label="  First slot"]
+    sibling -> panel [label="  Second slot"]
+    panel -> binding
+}

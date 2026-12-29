@@ -7,7 +7,8 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 )
 
-// FillPolicy selects one alternative after complete enumeration.
+// FillPolicy selects one alternative after complete enumeration. The zero
+// value is invalid. Use [MostProgress].
 type FillPolicy uint8
 
 const (
@@ -16,32 +17,35 @@ const (
 	MostProgress FillPolicy = iota + 1
 )
 
-// FillRequest supplies finite, nonnegative receiving dimensions in CSS pixels
-// and an explicit policy. MaxSteps limits structural fitting work per call;
-// zero imposes no core work cap. Backends must cooperate with context/yield.
-// Width is the containing width: source widths and margins remain authoritative.
+// FillRequest describes a finite rectangle in CSS pixels. Both dimensions
+// must be nonnegative. Source widths and margins still apply within it.
 type FillRequest struct {
 	Width, Height float32
-	Policy        FillPolicy
-	MaxSteps      uint64
+	Policy        FillPolicy // required, use MostProgress
+	MaxSteps      uint64     // structural work limit for this trial, zero for no local limit
+}
+
+func validFillRequest(q FillRequest) bool {
+	return q.Policy == MostProgress && finiteNonnegative(q.Width) && finiteNonnegative(q.Height)
 }
 
 // Fill selects a fitting prefix and its exact remainder without changing input.
-// Whole content requires the same preparation; service-produced remainders,
-// including exhausted values, require their originating service. Width may change
-// between calls. No fit returns a valid nonprogressing selection with unchanged
-// rest. Exhausted input does likewise after all request/lifecycle checks.
+// For prepared material use the matching preparation. Resume its remainder
+// with the same service, even for an exhausted value. Width may change
+// between calls. If nothing fits or the input is exhausted, the selection
+// is valid, Progress is false and Rest is unchanged. Use [Execution.Fill]
+// for entries that require a bound callback.
 //
-// Complete enumeration is required: errors, interruption, cancellation and work
-// limits return an invalid selection, never a provisional best. Inputs and earlier
-// selections remain reusable. This operation does not choose or publish a page.
+// The search must finish before Fill can select a result. Cancellation,
+// work limits and other failures return an invalid selection and leave
+// earlier selections reusable.
 func (s *LayoutService) Fill(ctx context.Context, input Content, request FillRequest) (Selection, error) {
 	return s.executeBound(ctx, input, request, false, nil)
 }
 
 // LayoutRequest supplies a finite nonnegative containing width in CSS pixels.
-// Source CSS determines used block widths and margins; for detached paragraphs
-// Width is the line measure. MaxSteps zero imposes no structural work cap.
+// Source CSS determines used block widths and margins. For detached paragraphs
+// Width is the line measure. MaxSteps zero imposes no local work limit.
 type LayoutRequest struct {
 	Width    float32
 	MaxSteps uint64
@@ -49,15 +53,17 @@ type LayoutRequest struct {
 
 // Layout completes exactly the material available in input, including a continued
 // block or paragraph. It returns frozen output and an exhausted remainder without
-// changing input or its parent. There is no height cut. Source widths and margins
-// are honored, and finite overflow is retained in the output geometry; completion
-// does not certify physical fit. Empty input returns an unchanged, nonprogressing
-// selection after all checks. Lifecycle, qualification and transactional failure
-// rules are the same as Fill: errors never publish partial output.
+// changing input or its parent. It honours source widths and margins and
+// retains finite overflow. Use [LayoutService.Fill] to check physical fit.
+// Exhausted input returns a valid selection without progress after the
+// same checks as Fill. Errors never publish partial output.
 func (s *LayoutService) Layout(ctx context.Context, input Content, request LayoutRequest) (Selection, error) {
 	return s.executeBound(ctx, input, FillRequest{Width: request.Width, Policy: MostProgress, MaxSteps: request.MaxSteps}, true, nil)
 }
 
+// A callback passes the permit of the execution that reserved this service.
+// Direct calls pass nil. Both paths validate even an exhausted input so
+// a stale session or foreign remainder cannot appear to succeed.
 func (s *LayoutService) executeBound(ctx context.Context, input Content, request FillRequest, complete bool, permit *executionIdentity) (Selection, error) {
 	op := "fill"
 	if complete {
@@ -76,17 +82,8 @@ func (s *LayoutService) executeBound(ctx context.Context, input Content, request
 		}
 		return selectBlock(ctx, input, request, complete, nil)
 	}
-	prepared, session := st.preparation(input)
-	if prepared == nil {
-		return fail(ErrInvalidContent)
-	}
-	if ctx == nil || request.Policy != MostProgress || !finiteNonnegative(request.Width) || !finiteNonnegative(request.Height) {
-		return fail(ErrInvalidRequest)
-	}
-	if err := ctx.Err(); err != nil {
-		return fail(err)
-	}
-	if err := session.Check(prepared); err != nil {
+	prepared, session, err := st.checkPreparedRequest(ctx, input, validFillRequest(request))
+	if err != nil {
 		return fail(err)
 	}
 	unchanged := Selection{&selectionData{input: input, rest: input}}
@@ -111,6 +108,8 @@ func (s *LayoutService) executeBound(ctx context.Context, input Content, request
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
+	// Complete layout permits overflow but must consume the entire input.
+	// A bounded fill may legitimately have no fitting prefix.
 	if complete && (best < 0 || !choices[best].Complete()) {
 		return fail(content.ErrPreparationProtocol)
 	}

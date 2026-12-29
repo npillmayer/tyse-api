@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/npillmayer/css-box-layout/layout"
@@ -14,14 +15,67 @@ import (
 	"github.com/npillmayer/tyse-api/flow"
 )
 
-func TestTableFragmenterDirectFlowAndDetachedOccurrences(t *testing.T) {
+func finishedTable(t *testing.T) (fixture, compose.Box) {
+	t.Helper()
 	f := newFixture(t, `<table style="border-spacing:0"><thead><tr><th style="vertical-align:top">H</th></tr></thead><tbody><tr><td style="vertical-align:top">A</td></tr><tr><td style="vertical-align:top">B</td></tr><tr><td style="vertical-align:top">C</td></tr><tr><td style="vertical-align:top">D</td></tr><tr><td style="vertical-align:top">E</td></tr></tbody></table>`)
 	native := childContent(t, f.whole, 0)
 	complete, err := f.service.Layout(t.Context(), native, compose.LayoutRequest{Width: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := content.BoxTable(complete.Box())
+	return f, complete.Box()
+}
+
+func TestHookProducerTableRemainder(t *testing.T) {
+	_, box := finishedTable(t)
+	key, _ := layout.NewCapability("table cuts")
+	input, err := compose.NewTableContent(box, compose.TableBreakSpec{Capability: key, Groups: []int{2, 2, 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := content.BoxTable(box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, _ := table.Header().Info()
+	row, _ := table.Rows()[0].Info()
+	q := compose.FillRequest{Width: 100, Height: header.Height + 2*row.Height, Policy: compose.MostProgress}
+	splitter, err := compose.NewExecution(compose.ExecutionConfig{
+		Fragmenters: []compose.FragmenterBinding{{Capability: key, Callback: compose.FragmenterFunc(layout.EnumerateSplits)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer splitter.Close()
+	for i := 0; i < 3; i++ {
+		block, err := input.FlowBlock()
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		e, p := bindProducer(t, compose.ExecutionConfig{}, "pass table", []compose.Content{input}, func(r compose.ProduceRequest) (compose.Content, error) {
+			return r.Inputs[0], nil
+		})
+		out, err := e.Produce(t.Context(), p)
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		if got, err := out.FlowBlock(); err != nil || got != block || got.Custom().Fixed().Fragmentation().Capability() != key {
+			t.Fatal("changed table suffix", i, err)
+		}
+		if fit, err := e.Fill(t.Context(), out, q); fit.Valid() || !errors.Is(err, layout.ErrInvalidCapability) {
+			t.Fatal("split without binding", i, err)
+		}
+		fit, err := splitter.Fill(t.Context(), out, q)
+		if err != nil || !fit.Progress() || fit.Rest().Empty() != (i == 2) {
+			t.Fatal("table split", i, err)
+		}
+		input = fit.Rest()
+	}
+}
+
+func TestTableFragmenterDirectFlowAndDetachedOccurrences(t *testing.T) {
+	f, box := finishedTable(t)
+	table, err := content.BoxTable(box)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,19 +83,14 @@ func TestTableFragmenterDirectFlowAndDetachedOccurrences(t *testing.T) {
 	rows := table.Rows()
 	ri, _ := rows[0].Info()
 	cap, _ := layout.NewCapability("client table fragmenter")
-	input, err := compose.NewTableContent(complete.Box(), compose.TableBreakSpec{Capability: cap})
+	input, err := compose.NewTableContent(box, compose.TableBreakSpec{Capability: cap})
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
-	var callbackErr error
 	callback := compose.FragmenterFunc(func(ctx context.Context, q layout.SplitRequest, y func(layout.SplitAlternative) bool) (layout.FitEnumeration, error) {
 		calls++
-		status, err := layout.EnumerateSplits(ctx, q, y)
-		if callbackErr != nil {
-			return layout.FitFailed, callbackErr
-		}
-		return status, err
+		return layout.EnumerateSplits(ctx, q, y)
 	})
 	ex, err := compose.NewExecution(compose.ExecutionConfig{Fragmenters: []compose.FragmenterBinding{{Capability: cap, Callback: callback}}})
 	if err != nil {
@@ -53,8 +102,9 @@ func TestTableFragmenterDirectFlowAndDetachedOccurrences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.service.Close()
-	f.session.Close()
+	if err := errors.Join(f.service.Close(), f.session.Close()); err != nil {
+		t.Fatal(err)
+	}
 	before := f.backend.calls
 	original := state
 	var boxes []layout.Box
@@ -102,10 +152,24 @@ func TestTableFragmenterDirectFlowAndDetachedOccurrences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ex.Close()
+	if err := ex.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkDetachedHeaders(t, combined)
+	if !reflect.DeepEqual(heights, []float32{hi.Height + 3*ri.Height, hi.Height + ri.Height, hi.Height + ri.Height}) {
+		t.Fatal(heights)
+	}
+
+	t.Run("late fragmenter failure", func(t *testing.T) {
+		checkLateTableFailure(t, box, cap, hi.Height+3*ri.Height)
+	})
+}
+
+func checkDetachedHeaders(t *testing.T, combined layout.Box) {
+	t.Helper()
 	var text string
 	var headerOccurrences []layout.BoxOccurrence
-	err = paint.WalkBox(t.Context(), combined, 0, 0, paint.Decorations{Box: func(content.FitContainer, layout.Rect) error { return nil }}, func(p paint.Paragraph, _ func(content.Box) error) error {
+	err := paint.WalkBox(t.Context(), combined, 0, 0, paint.Decorations{Box: func(content.FitContainer, layout.Rect) error { return nil }}, func(p paint.Paragraph, _ func(content.Box) error) error {
 		piece := string(p.Info.Output.(*cellPayload).text)
 		text += piece
 		if piece == "H" {
@@ -123,22 +187,34 @@ func TestTableFragmenterDirectFlowAndDetachedOccurrences(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(heights, []float32{hi.Height + 3*ri.Height, hi.Height + ri.Height, hi.Height + ri.Height}) {
-		t.Fatal(heights)
-	}
-	// A callback error after offering valid choices cannot publish a facade best.
+}
+
+// A callback error after offering valid choices must discard the best so far.
+func checkLateTableFailure(t *testing.T, box compose.Box, cap layout.Capability, budget float32) {
+	t.Helper()
+	callbackErr := errors.New("late fragmenter failure")
+	offers := 0
+	callback := compose.FragmenterFunc(func(ctx context.Context, q layout.SplitRequest, yield func(layout.SplitAlternative) bool) (layout.FitEnumeration, error) {
+		status, err := layout.EnumerateSplits(ctx, q, func(a layout.SplitAlternative) bool {
+			offers++
+			return yield(a)
+		})
+		if err != nil || status != layout.FitExhausted {
+			return status, err
+		}
+		return layout.FitFailed, callbackErr
+	})
 	fresh, err := compose.NewExecution(compose.ExecutionConfig{Fragmenters: []compose.FragmenterBinding{{Capability: cap, Callback: callback}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer fresh.Close()
-	again, err := compose.NewTableContent(complete.Box(), compose.TableBreakSpec{Capability: cap})
+	again, err := compose.NewTableContent(box, compose.TableBreakSpec{Capability: cap})
 	if err != nil {
 		t.Fatal(err)
 	}
-	callbackErr = errors.New("late fragmenter failure")
-	failed, err := fresh.Fill(t.Context(), again, compose.FillRequest{Width: 100, Height: hi.Height + 3*ri.Height, Policy: compose.MostProgress})
-	if !errors.Is(err, callbackErr) || failed.Valid() {
-		t.Fatal("provisional best", err)
+	failed, err := fresh.Fill(t.Context(), again, compose.FillRequest{Width: 100, Height: budget, Policy: compose.MostProgress})
+	if offers == 0 || !errors.Is(err, callbackErr) || failed.Valid() || strings.Count(err.Error(), callbackErr.Error()) != 1 {
+		t.Fatal("provisional best", offers, err)
 	}
 }

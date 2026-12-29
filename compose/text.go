@@ -7,10 +7,13 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 )
 
-// TextRequest supplies concrete UTF-8, one resolved style and generated origin.
+// TextRequest supplies literal UTF-8 and one resolved style for a paragraph.
+// Set Origin.Name even for empty text. See [content.TextRequest] for style
+// and whitespace rules.
 type TextRequest = content.TextRequest
 
-// GeneratedOrigin names supplied content without claiming HTML source bytes.
+// GeneratedOrigin describes supplied content without claiming HTML source
+// bytes. Name must be nonblank UTF-8. Template may link to an existing source.
 type GeneratedOrigin = content.GeneratedOrigin
 
 type textPreparation struct {

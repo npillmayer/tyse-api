@@ -51,25 +51,8 @@ func TestBlockSplittingDirectFlowAlternativesAndThreeRegions(t *testing.T) {
 	style.Border.Bottom = layout.Length{Value: 3}
 	c := assembledFlow(t, ex, &style, 20, 30, 40)
 	input := flowState(t, c)
-	entry, _ := c.FlowBlock()
-	var direct, queued []float32
-	req := content.BlockRequest{Width: 10, Height: 57}
-	status, err := content.EnumerateBlocks(t.Context(), []content.Block{entry}, req, nil, func(a content.BlockSelection) bool {
-		i, _ := a.Box().Info()
-		direct = append(direct, i.Height)
-		return true
-	})
-	if status != layout.FitExhausted || err != nil {
-		t.Fatal(status, err)
-	}
-	status, err = flow.EnumerateBlockFlow(t.Context(), input, req, nil, func(a flow.BlockFlowSelection) bool {
-		i, _ := a.Box().Info()
-		queued = append(queued, i.Height)
-		return true
-	})
-	if status != layout.FitExhausted || err != nil || !reflect.DeepEqual(queued, direct) || !reflect.DeepEqual(direct, []float32{52, 22}) {
-		t.Fatal(queued, direct, status, err)
-	}
+	checkSplitAlternatives(t, c, input)
+
 	original := input
 	var outputs []layout.Box
 	for index, budget := range []float32{22, 30, 43} {
@@ -141,6 +124,34 @@ func TestBlockSplittingDirectFlowAlternativesAndThreeRegions(t *testing.T) {
 	err = paint.WalkBox(t.Context(), combined, 0, 0, paint.Decorations{Box: func(c content.FitContainer, _ layout.Rect) error { got = append(got, c); return nil }}, func(paint.Paragraph, func(content.Box) error) error { t.Fatal("unexpected paragraph"); return nil })
 	if err != nil || len(got) != 6 {
 		t.Fatal("detached paint", len(got), err)
+	}
+}
+
+// The queue must expose the same choices, in the same order, as the
+// native block before any region accepts a prefix.
+func checkSplitAlternatives(t *testing.T, c compose.Content, input flow.BlockFlow) {
+	t.Helper()
+	entry, err := c.FlowBlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var direct, queued []float32
+	req := content.BlockRequest{Width: 10, Height: 57}
+	status, err := content.EnumerateBlocks(t.Context(), []content.Block{entry}, req, nil, func(a content.BlockSelection) bool {
+		i, _ := a.Box().Info()
+		direct = append(direct, i.Height)
+		return true
+	})
+	if status != layout.FitExhausted || err != nil {
+		t.Fatal(status, err)
+	}
+	status, err = flow.EnumerateBlockFlow(t.Context(), input, req, nil, func(a flow.BlockFlowSelection) bool {
+		i, _ := a.Box().Info()
+		queued = append(queued, i.Height)
+		return true
+	})
+	if status != layout.FitExhausted || err != nil || !reflect.DeepEqual(queued, direct) || !reflect.DeepEqual(direct, []float32{52, 22}) {
+		t.Fatal(queued, direct, status, err)
 	}
 }
 

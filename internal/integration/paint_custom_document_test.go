@@ -3,7 +3,6 @@ package integration_test
 import (
 	"context"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -108,13 +107,7 @@ func TestCustomDocumentProof(t *testing.T) {
 	if drawBookshopPage(t, result) != proof || calls.counts() != before || fitter.calls != fits {
 		t.Fatal("replay changed output or reopened a service")
 	}
-	if path := os.Getenv("TYSE_API_CUSTOM_DOCUMENT_PROOF"); path != "" {
-		if err := os.WriteFile(path, []byte(proof), 0644); err != nil {
-			t.Fatal(err)
-		}
-	} else if want, err := os.ReadFile("../../compose/testdata/proof/custom-document.svg"); err != nil || string(want) != proof {
-		t.Fatal("custom document SVG proof changed", err)
-	}
+	checkSVG(t, "custom-document.svg", "TYSE_API_CUSTOM_DOCUMENT_PROOF", []byte(proof))
 }
 
 // Each bar is a supplied image. Its retained value is enough for the SVG

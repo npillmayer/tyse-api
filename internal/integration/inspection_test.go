@@ -3,6 +3,7 @@ package integration_test
 import (
 	"reflect"
 	"slices"
+	"testing"
 
 	"github.com/npillmayer/css-box-layout/layout"
 	"github.com/npillmayer/pagelayout/content"
@@ -17,6 +18,15 @@ func extensionFragment(s compose.Selection) *content.FitFragment {
 	f, err := content.BoxFragment(s.Box())
 	if err != nil {
 		panic(err)
+	}
+	return f
+}
+
+func inspectSelection(t *testing.T, s compose.Selection) *prep.Fragment {
+	t.Helper()
+	f, err := prep.InspectFragment(extensionFragment(s))
+	if err != nil {
+		t.Fatal(err)
 	}
 	return f
 }

@@ -1,0 +1,17 @@
+digraph WarningContinuation {
+    graph [bgcolor="#ffffff", pad=0.2, nodesep=0.28, ranksep=0.44]
+    node [shape=box, style="rounded,filled", margin="0.15,0.10",
+          fontname="Helvetica", fontsize=13, fontcolor="#172d47",
+          color="#8ca6c3", fillcolor="#eff5fc", penwidth=1.2]
+    edge [fontname="Helvetica", fontsize=11, fontcolor="#344f6d",
+          color="#617c99", penwidth=1.2, arrowsize=0.72]
+    first [label=<<B>Page 1</B> · 412 × 90 px<BR/>A>]
+    second [label=<<B>Page 2</B> · 412 × 170 px<BR/>Heading + P1 + two lines of P2>]
+    cut [label=<<B>One continuation</B><BR/>Open section, P2 at byte 88>,
+         color="#c79535", fillcolor="#fff4d9"]
+    node [color="#4d9d89", fillcolor="#e2f5ee"]
+    narrow [label=<<B>Page 3</B> · 272 × 260 px<BR/>238 px inside the section<BR/><B>Three lines of P2</B><BR/>P3 + B>]
+    wide [label=<<B>Page 3</B> · 412 × 260 px<BR/>378 px inside the section<BR/><B>Two lines of P2</B><BR/>P3 + B>]
+    first -> second -> cut
+    cut -> {narrow wide}
+}

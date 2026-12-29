@@ -1,0 +1,37 @@
+digraph PackageImports {
+    graph [bgcolor="#ffffff", pad=0.2, nodesep=0.28, ranksep=0.44]
+    node [shape=box, style="rounded,filled", margin="0.15,0.10",
+          fontname="Helvetica", fontsize=13, fontcolor="#172d47",
+          color="#8ca6c3", fillcolor="#eff5fc", penwidth=1.2]
+    edge [fontname="Helvetica", fontsize=11, fontcolor="#344f6d",
+          color="#617c99", penwidth=1.2, arrowsize=0.72]
+    // Each edge is a selected direct production import.
+    node [color="#c79535", fillcolor="#fff4d9"]
+    job [label="tyse/internal/typeset"]
+    extensions [label="tyse/internal/extensions"]
+    node [color="#4d9d89", fillcolor="#e2f5ee"]
+    compose [label="tyse-api/compose"]
+    flow [label="tyse-api/flow"]
+    node [color="#8ca6c3", fillcolor="#eff5fc"]
+    prep [label="pagelayout/preparation/\ntypography"]
+    pages [label="pagelayout"]
+    content [label="pagelayout/content"]
+    paint [label="pagelayout/paint"]
+    core [label="css-box-layout/layout"]
+    queue [label="css-box-layout/registers"]
+    node [color="#a9acbc", fillcolor="#f4f4f7"]
+    adapter [label="docrender/adapter/\npagelayoutpdf"]
+    pdf [label="docrender/pdf"]
+    print [label="docrender/print"]
+
+    job -> {adapter pages prep extensions}
+    extensions -> compose
+    adapter -> {pdf paint}
+    pdf -> print
+    paint -> pages
+    {pages prep compose flow} -> content
+    content -> {core queue}
+    compose -> core
+    flow -> {core queue}
+    { rank=same; pages; prep; compose; flow }
+}

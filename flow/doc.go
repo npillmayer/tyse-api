@@ -1,14 +1,17 @@
-// Package flow fits a queue of custom blocks into a finite space.
-// The caller chooses the receiving rectangles and which trials to accept.
-// Each queue is independent of document pagination and page templates.
+// Package flow fits a queue of custom blocks into rectangles chosen by
+// the caller. For an HTML document whose frames and page breaks are chosen
+// by the paginator, bind the blocks in document flow instead.
 //
-// Build a register of content.Block entries in reading order and pass it to
-// [NewBlockFlow]. Use [FillBlockFlow] for the most logical progress, or
-// [EnumerateBlockFlow] to compare all fitting prefixes. Dimensions are CSS pixels.
+// Build a register of [content.Block] entries in reading order and pass
+// it to [NewBlockFlow]. Each entry needs its own source identity. The
+// compose package supplies entries through Content.FlowBlock.
+//
+// For each rectangle, call [FillBlockFlow] with its width and height in
+// CSS pixels. To compare all fitting prefixes, use [EnumerateBlockFlow].
+// Trials leave the original queue available for another width or height.
 //
 // Check [BlockFlowSelection.Progress] before placing [BlockFlowSelection.Box].
-// A partial block can make progress without completing an entry. Call
-// [BlockFlowSelection.Accept] with the exact input version to obtain the next
-// queue, including any fixed remainder at its head. Other trials can reuse the
-// original version.
+// A partial first block makes progress even when [BlockFlowSelection.Count]
+// is zero. Call [BlockFlowSelection.Accept] with the original queue version
+// to obtain the next one. Its first entry holds any fixed remainder.
 package flow

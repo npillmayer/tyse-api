@@ -3,7 +3,6 @@ package integration_test
 import (
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -327,11 +326,5 @@ func TestStructuredDocumentProof(t *testing.T) {
 	if replay := drawStructuredProof(t, labels, whole, flowing); replay != proof {
 		t.Fatal("structured warning SVG changed during replay")
 	}
-	if path := os.Getenv("TYSE_API_STRUCTURED_DOCUMENT_PROOF"); path != "" {
-		if err := os.WriteFile(path, []byte(proof), 0644); err != nil {
-			t.Fatal(err)
-		}
-	} else if want, err := os.ReadFile("../../compose/testdata/proof/structured-document.svg"); err != nil || string(want) != proof {
-		t.Fatal("structured document SVG proof changed", err)
-	}
+	checkSVG(t, "structured-document.svg", "TYSE_API_STRUCTURED_DOCUMENT_PROOF", []byte(proof))
 }

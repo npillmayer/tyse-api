@@ -12,6 +12,32 @@ import (
 )
 
 func TestColumnsDocumentFitFailures(t *testing.T) {
+	fault := errors.New("stopped after the first child")
+	for _, tc := range []struct {
+		mode string
+		want error
+		fits int
+	}{
+		{"expired", compose.ErrExpiredInvocation, 0},
+		{"fresh L", compose.ErrUnadmittedContent, 0},
+		{"sibling R", compose.ErrUnadmittedContent, 0},
+		{"callback", fault, 1},
+		{"cancellation", context.Canceled, 1},
+		{"direct service", content.ErrSessionBusy, 1},
+		{"missing", content.ErrIncompleteComposition, 2},
+		{"repeated", content.ErrOverlappingContent, 2},
+		{"stale", content.ErrIncompleteComposition, 2},
+		{"blank", content.ErrIncompleteComposition, 2},
+		{"ignored", compose.ErrUnadmittedContent, 2},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			checkDocumentFitFailure(t, tc.mode, tc.want, tc.fits)
+		})
+	}
+}
+
+func checkDocumentFitFailure(t *testing.T, failure string, want error, fits int) {
+	t.Helper()
 	// Equal-looking siblings make substituting the wrong handle hard to
 	// detect from the geometry or the text alone.
 	d := prepareColumnsDocument(t, siblingColumns(12, 12))
@@ -26,10 +52,10 @@ func TestColumnsDocumentFitFailures(t *testing.T) {
 	normal := pair.binding.Callback
 	controls := left.direct(t, 200)
 	q := compose.LayoutRequest{Width: 200}
-	fault := errors.New("stopped after the first child")
 	var saved, latest compose.LayoutServices
 	var stale compose.Box
-	var cancel context.CancelFunc
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	var mode string
 	pair.binding.Callback = compose.FormatterFunc(func(r compose.ComposeRequest) (compose.Box, error) {
 		latest = r.Services
@@ -56,35 +82,16 @@ func TestColumnsDocumentFitFailures(t *testing.T) {
 				}
 				return l, err
 			}
-			return l, fault
+			return l, want
 		}
 		row, err := normal.Compose(r)
 		if err != nil {
 			return compose.Box{}, err
 		}
-		children := row.Children()
-		l, gap := children[0].Box, children[1].Box
-		switch mode {
-		case "missing":
-			return l, nil
-		case "repeated":
-			return layout.HBox(l, gap, l)
-		case "stale":
-			return layout.HBox(l, gap, stale)
-		case "blank":
-			blank, err := layout.EmptyBox(200, authoredLineHeight*2)
-			if err != nil {
-				return compose.Box{}, err
-			}
-			return layout.HBox(l, gap, blank)
-		case "ignored":
-			// A structurally complete row cannot hide a service error.
-			_, _ = r.Services.Intrinsic(fresh[0], compose.IntrinsicRequest{Width: 200})
-		}
-		return row, nil
+		return faultyColumnRow(r, mode, row, stale, fresh[0])
 	})
 	e := openDocumentColumns(t, pair, p.pairs[1])
-	success := func(t *testing.T) {
+	success := func() {
 		t.Helper()
 		mode = ""
 		full := p.complete(t, e, 412)
@@ -95,44 +102,45 @@ func TestColumnsDocumentFitFailures(t *testing.T) {
 		}
 		stale, saved = row.Children()[2].Box, latest
 	}
-	success(t)
-	for _, tc := range []struct {
-		mode string
-		want error
-		fits int
-	}{
-		{"expired", compose.ErrExpiredInvocation, 0},
-		{"fresh L", compose.ErrUnadmittedContent, 0},
-		{"sibling R", compose.ErrUnadmittedContent, 0},
-		{"callback", fault, 1},
-		{"cancellation", context.Canceled, 1},
-		{"direct service", content.ErrSessionBusy, 1},
-		{"missing", content.ErrIncompleteComposition, 2},
-		{"repeated", content.ErrOverlappingContent, 2},
-		{"stale", content.ErrIncompleteComposition, 2},
-		{"blank", content.ErrIncompleteComposition, 2},
-		{"ignored", compose.ErrUnadmittedContent, 2},
-	} {
-		t.Run(tc.mode, func(t *testing.T) {
-			mode = tc.mode
-			var ctx context.Context
-			ctx, cancel = context.WithCancel(t.Context())
-			defer cancel()
-			before := d.counts()
-			all, err := p.fit(ctx, e, content.FitRequest{Width: 412, Height: 118, IncludeEmpty: true})
-			if all != nil {
-				t.Fatal("failed fit published a candidate")
-			}
-			checkColumnFailure(t, pair, err, tc.want)
-			var location *content.PreparationError
-			if !errors.As(err, &location) || location.Source != pair.host || !errors.Is(latest.Check(), compose.ErrExpiredInvocation) {
-				t.Fatal("lost source location or retained failed invocation", err)
-			}
-			before.fits += tc.fits
-			d.checkCalls(t, "failed parent fit", before)
-			success(t)
-		})
+
+	success()
+	mode = failure
+	before := d.counts()
+	all, err := p.fit(ctx, e, content.FitRequest{Width: 412, Height: 118, IncludeEmpty: true})
+	if all != nil {
+		t.Fatal("failed fit published a candidate")
 	}
+	checkColumnFailure(t, pair, err, want)
+	var location *content.PreparationError
+	if !errors.As(err, &location) || location.Source != pair.host || !errors.Is(latest.Check(), compose.ErrExpiredInvocation) {
+		t.Fatal("lost source location or retained failed invocation", err)
+	}
+	before.fits += fits
+	d.checkCalls(t, "failed parent fit", before)
+	success()
+}
+
+func faultyColumnRow(r compose.ComposeRequest, mode string, row, stale compose.Box, fresh compose.Content) (compose.Box, error) {
+	children := row.Children()
+	l, gap := children[0].Box, children[1].Box
+	switch mode {
+	case "missing":
+		return l, nil
+	case "repeated":
+		return layout.HBox(l, gap, l)
+	case "stale":
+		return layout.HBox(l, gap, stale)
+	case "blank":
+		blank, err := layout.EmptyBox(200, authoredLineHeight*2)
+		if err != nil {
+			return compose.Box{}, err
+		}
+		return layout.HBox(l, gap, blank)
+	case "ignored":
+		// A structurally complete row cannot hide a service error.
+		_, _ = r.Services.Intrinsic(fresh, compose.IntrinsicRequest{Width: 200})
+	}
+	return row, nil
 }
 
 func TestColumnsDocumentFitRetry(t *testing.T) {

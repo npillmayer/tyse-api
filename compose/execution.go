@@ -8,24 +8,40 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 )
 
-// ExecutionConfig is per-run application wiring. Services are borrowed and
-// serialized, including outside this executor. MaxWork zero is unlimited; one
-// budget spans each top-level invocation and all its nested calls/fitting steps.
-// TextService explicitly enables preparation inside producers; formatters receive
-// already prepared Content. It is included among Services automatically.
+// ExecutionConfig supplies callbacks and borrowed services to [NewExecution].
+// The zero configuration suffices to lay out fixed blocks with built-in cuts.
 type ExecutionConfig struct {
+	// Fragmenters enumerate custom cuts in finished boxes.
 	Fragmenters []FragmenterBinding
-	// Each invocation checks every registered service before calling the
-	// formatter. When fitting a document, omit services borrowing its active
-	// session or the check will fail with content.ErrSessionBusy.
-	Services    []*LayoutService
+
+	// Services supply the preparations used by callbacks and layout.
+	// Each top-level call checks and reserves every registered service.
+	// Omit services borrowing a document's active fitting session to
+	// avoid [content.ErrSessionBusy] during a document trial.
+	Services []*LayoutService
+
+	// TextService enables paragraph preparation in ordinary producers.
+	// Supply a service created by [NewTextService]. It is automatically
+	// included in Services. Leave it nil to disable preparation.
 	TextService *LayoutService
-	Producers   []ProducerBinding
-	Formatters  []FormatterBinding
-	MaxWork     uint64
+
+	// Producers bind content declarations to their callbacks.
+	Producers []ProducerBinding
+
+	// Formatters bind container declarations to layout and optional measurement.
+	Formatters []FormatterBinding
+
+	// MaxWork limits one top-level call, including nested callbacks,
+	// service checks and fitting steps. Zero imposes no additional limit.
+	MaxWork uint64
 }
 
+// The reservation token is shared by all copies of an execution. A
+// service holding it need not retain the callbacks or any input.
 type executionIdentity struct{ marker byte }
+
+// executionState outlives individual hookRuns. Sharing this state keeps
+// copies from bypassing the reentry check or running after Close.
 type executionState struct {
 	id           *executionIdentity
 	services     []*LayoutService
@@ -37,14 +53,22 @@ type executionState struct {
 	busy, closed bool
 }
 
-// Execution binds descriptors to callbacks without a global registry. Copies
-// share closure. Close drops bindings and borrowed references, never closing
-// host services. Completed values retain no executor. All use is serialized.
+// Execution binds descriptors to callbacks for one or more synchronous
+// calls. Use [NewExecution] to construct one. The zero value is closed.
+// Copies share bindings and a lifetime. Serialize access to the execution,
+// borrowed services and shared backends, including calls to Close.
 type Execution struct{ state *executionState }
 
-// NewExecution copies bindings and service wrappers without backend work.
-// Repeated identities, nil callbacks and closed services fail construction.
-// Content/resource compatibility is revalidated for each invocation.
+// NewExecution copies the bindings and service wrappers without invoking
+// callbacks or backends. Within each kind of binding, each capability may
+// appear only once. An invalid capability, duplicate binding or nil callback
+// returns [layout.ErrInvalidCapability]. Names alone do not identify bindings.
+//
+// Copies of a borrowed service share one reservation per top-level call,
+// including a TextService also listed in Services. A nil or closed entry
+// in Services returns [ErrClosedService]. A TextService without text
+// preparation support returns [ErrInvalidRequest]. Each call rechecks
+// service availability and the preparations needed by its inputs.
 func NewExecution(c ExecutionConfig) (*Execution, error) {
 	st := &executionState{
 		id: &executionIdentity{}, limit: c.MaxWork,
@@ -106,8 +130,11 @@ func (st *executionState) borrowServices(c ExecutionConfig) error {
 	return nil
 }
 
-// Close drops bindings and borrowed references without closing host services.
-// It is idempotent, including on nil/zero receivers, and rejects active execution.
+// Close drops the bindings and borrowed references for all copies. The
+// host closes each [LayoutService] separately. Finished boxes and produced
+// content retain no execution. Resuming prepared content still requires
+// its service. Close returns [ErrServiceBusy] during an active call and
+// succeeds on nil, zero or already closed executions.
 func (e *Execution) Close() error {
 	if e == nil || e.state == nil || e.state.closed {
 		return nil
@@ -121,8 +148,13 @@ func (e *Execution) Close() error {
 	return nil
 }
 
-// Produce invokes a producer explicitly. Subsequent Content operations do not
-// regenerate it. Failure rolls back preparations created by this invocation,
+// Produce invokes a [ContentProducer] once and records its capability on a
+// copy of the result. Returning an exact fixed input needs no layout service
+// and preserves the block, any remaining fragments and their declared cuts.
+// Prepared results require a matching service. Subsequent Content operations
+// do not regenerate the result.
+//
+// Failure rolls back preparations created by this invocation,
 // preserving earlier values and borrowed sessions. Callback cancellation is
 // cooperative; errors from scoped services cannot be swallowed into success.
 func (e *Execution) Produce(ctx context.Context, p Producer) (Content, error) {
@@ -327,12 +359,18 @@ func (e *Execution) measureContainer(ctx context.Context, key layout.Capability,
 
 // ProduceContent returns the prepared scope for a native [content.ProducerExecutor]
 // request. The execution borrows the service that owns the preparation.
+// A fixed block has no prepared scope. Returning one fails with
+// [ErrInvalidContent] and rolls back preparations made during this call.
+// Use [Execution.Produce] to pass a fixed block through a producer.
 func (e *Execution) ProduceContent(ctx context.Context, key layout.Capability) (content.PreparedInput, error) {
 	var out content.PreparedInput
 	err := e.invoke(ctx, func(r *hookRun) error {
 		c, err := r.produce(key)
 		if err != nil {
 			return err
+		}
+		if c.data.block.Valid() {
+			return &layout.ExtensionError{Capability: key, Op: "produce", Err: ErrInvalidContent}
 		}
 		out, err = c.preparedInput()
 		return err

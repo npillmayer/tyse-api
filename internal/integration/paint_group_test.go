@@ -2,7 +2,6 @@ package integration_test
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -318,13 +317,7 @@ func TestPrepareGroupRetainedProof(t *testing.T) {
 	if drawGroupProof(t, rows, captions) != proof || *calls != before || fitter.calls != fits {
 		t.Fatal("replay changed output or reopened a service")
 	}
-	if path := os.Getenv("TYSE_API_GROUP_PROOF"); path != "" {
-		if err := os.WriteFile(path, []byte(proof), 0644); err != nil {
-			t.Fatal(err)
-		}
-	} else if want, err := os.ReadFile("../../compose/testdata/proof/supplied-group.svg"); err != nil || string(want) != proof {
-		t.Fatal("supplied-group SVG proof changed", err)
-	}
+	checkSVG(t, "supplied-group.svg", "TYSE_API_GROUP_PROOF", []byte(proof))
 }
 
 // Prepare the figure labels up front too. The SVG needs no installed fonts.

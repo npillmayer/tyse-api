@@ -145,6 +145,7 @@ func ExampleContent_Items() {
 		fmt.Println("ordinal:", info.Ordinal, "continued:", info.Continued)
 	}
 	// A is consumed, BCD is continued, and E is untouched.
+
 	// Output:
 	// ordinal: 1 continued: true
 	// ordinal: 2 continued: false

@@ -8,12 +8,12 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 )
 
-// BlockOptions describes the CSS outside a complete custom interior. Nil Style
-// selects auto width and zero edges; a supplied style is copied. Inner source
-// margins and styles are already retained and do not collapse across this edge.
+// BlockOptions describes the CSS wrapper around a custom interior.
+// The zero value selects automatic width and zero edges. Inner margins
+// stay inside the wrapper and do not collapse across its edge.
 type BlockOptions struct {
-	Style *layout.ComputedStyle
-	Paint content.Paint
+	Style *layout.ComputedStyle // copied on admission when supplied
+	Paint content.Paint         // background and border colours of the wrapper
 }
 
 func blockContent(custom layout.CustomBlock, items []Content, options BlockOptions) (Content, error) {
@@ -85,9 +85,11 @@ func (c Container) DocumentBlock() (content.ContainerDeclaration, error) {
 	return content.NewContainerDeclaration(c.Capability(), inputs...)
 }
 
-// FlowBlock bridges a complete custom Content scope to the engine-owned payload.
-// Original CSS/paragraph Content must first be explicitly laid out and admitted
-// with NewBoxContent, or supplied as a formatter input. No continuation is guessed.
+// FlowBlock returns the current custom entry for a caller-managed queue.
+// After a split this is the exact fixed remainder. Invalid, exhausted or
+// prepared document and paragraph inputs return [ErrInvalidContent].
+// To queue prepared material, supply it to a formatter or lay it out
+// first and admit the finished box with [NewBoxContent].
 func (c Content) FlowBlock() (content.Block, error) {
 	if !c.Valid() || c.Empty() || !c.data.block.Valid() {
 		return content.Block{}, ErrInvalidContent
@@ -95,10 +97,13 @@ func (c Content) FlowBlock() (content.Block, error) {
 	return c.data.block, nil
 }
 
-// Fill supports native prepared Content and custom entries through one model.
-// Custom entries honor declared shallow cuts and return exact fixed remainders.
-// For a native scope containing a responsive document host, use content.Fit
-// with the execution in content.FitRequest.Containers.
+// Fill selects a physically fitting prefix of prepared content or a custom
+// entry. If nothing fits, [Selection.Rest] returns the original input.
+// A split custom entry leaves a fixed remainder, even when the first
+// fragment came from a responsive formatter.
+//
+// For a prepared scope containing a responsive document host, call
+// [content.Fit] with the execution in [content.FitRequest.Containers].
 func (e *Execution) Fill(ctx context.Context, c Content, q FillRequest) (Selection, error) {
 	return e.selectContent(ctx, c, q, false)
 }
@@ -124,6 +129,8 @@ func (e *Execution) selectContent(ctx context.Context, c Content, q FillRequest,
 	return out, nil
 }
 
+// Dispatch nested block callbacks within the reserved run. Calling the
+// public Execution methods here would try to reserve the same services again.
 type hookContainers struct{ run *hookRun }
 
 func (h hookContainers) ComposeContainer(ctx context.Context, k layout.Capability, q layout.ContainerRequest) (Box, error) {
@@ -132,6 +139,10 @@ func (h hookContainers) ComposeContainer(ctx context.Context, k layout.Capabilit
 
 func (h hookContainers) MeasureContainer(ctx context.Context, k layout.Capability, q layout.ContainerRequest) (layout.IntrinsicWidths, error) {
 	return h.run.measure(k, q)
+}
+
+func (h hookContainers) EnumerateFragments(ctx context.Context, key layout.Capability, q layout.SplitRequest, y func(layout.SplitAlternative) bool) (layout.FitEnumeration, error) {
+	return h.run.fragment(ctx, key, q, y)
 }
 
 func (r *hookRun) selectContent(c Content, q FillRequest, complete bool) (Selection, error) {
@@ -149,7 +160,7 @@ func (r *hookRun) selectContent(c Content, q FillRequest, complete bool) (Select
 }
 
 func selectBlock(ctx context.Context, c Content, q FillRequest, complete bool, executor layout.ContainerExecutor) (Selection, error) {
-	if ctx == nil || q.Policy != MostProgress || !finiteNonnegative(q.Width) || !finiteNonnegative(q.Height) {
+	if ctx == nil || !validFillRequest(q) {
 		return Selection{}, ErrInvalidRequest
 	}
 	if err := ctx.Err(); err != nil {

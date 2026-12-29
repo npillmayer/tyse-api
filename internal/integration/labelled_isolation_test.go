@@ -99,62 +99,88 @@ func checkLabelledFailure(t *testing.T, pair arrangement, sel compose.Selection,
 	}
 }
 
-func TestLabelledIsolation(t *testing.T) {
-	t.Run("work-limit", checkLabelledWorkLimit)
+type labelledSibling struct {
+	columnOccurrence
+	trial    labelledTrial
+	controls [2]columnControl
+}
+
+func (s labelledSibling) fill(t *testing.T, e *compose.Execution) compose.Box {
+	t.Helper()
+	sel := fillColumnPanel(t, e, s.pair.panel, s.trial.width, s.trial.height, true)
+	panel, _ := s.pair.panel.Info()
+	inside := columnInterior(t, sel.Box(), panel.Block.SourceIdentity())
+	s.trial.check(t, s.sources, inside, s.gap, s.controls)
+	return inside
+}
+
+// Each case gets both occurrences and an earlier successful layout.
+// Capture the expired service and description box before the failing call.
+type labelledIsolation struct {
+	a, b      labelledSibling
+	probe     *labelledScopeProbe
+	execution *compose.Execution
+	bounds    layout.IntrinsicWidths
+	saved     compose.LayoutServices
+	stale     compose.Box
+}
+
+func newLabelledIsolation(t *testing.T) labelledIsolation {
+	t.Helper()
 	siblings := labelledSiblings(t)
-	a, b := siblings[0], siblings[1]
+	a := labelledSibling{columnOccurrence: siblings[0], trial: labelledTrial{330, 29.296875, true, [2]float32{76.640625, 241.359375}}}
+	b := labelledSibling{columnOccurrence: siblings[1], trial: labelledTrial{330, 78.59375, false, [2]float32{330, 330}}}
 	probe := &labelledScopeProbe{LabelledBlock: a.pair.binding.Callback.(LabelledBlock)}
 	a.pair.binding.Callback = probe
 	e := a.open(t, a.pair, b.pair)
-	row := labelledTrial{330, 29.296875, true, [2]float32{76.640625, 241.359375}}
-	stack := labelledTrial{330, 78.59375, false, [2]float32{330, 330}}
-	left, bounds := row.controls(t, a.columnsFixture, a.gap)
-	right, _ := stack.controls(t, b.columnsFixture, b.gap)
-	fill := func(t *testing.T, o columnOccurrence, trial labelledTrial, controls [2]columnControl) compose.Box {
-		t.Helper()
-		sel := fillColumnPanel(t, e, o.pair.panel, trial.width, trial.height, true)
-		panel, _ := o.pair.panel.Info()
-		inside := columnInterior(t, sel.Box(), panel.Block.SourceIdentity())
-		trial.check(t, o.sources, inside, o.gap, controls)
-		return inside
+	var bounds layout.IntrinsicWidths
+	a.controls, bounds = a.trial.controls(t, a.columnsFixture, a.gap)
+	b.controls, _ = b.trial.controls(t, b.columnsFixture, b.gap)
+	first := a.fill(t, e)
+	b.fill(t, e)
+	return labelledIsolation{
+		a: a, b: b, probe: probe, execution: e, bounds: bounds,
+		saved: probe.layouts, stale: first.Children()[2].Box,
 	}
-	first := fill(t, a, row, left)
-	fill(t, b, stack, right)
-	saved := probe.layouts
-	stale := first.Children()[2].Box
-	description := a.args[1]
+}
 
+func TestLabelledIsolation(t *testing.T) {
+	t.Run("work-limit", checkLabelledWorkLimit)
 	t.Run("capabilities", func(t *testing.T) {
+		f := newLabelledIsolation(t)
+		a, b := f.a, f.b
 		// In the shared execution the gap alone changes the arrangement.
 		// A second execution binding only A cannot dispatch B by name.
-		fill(t, a, row, left)
-		fill(t, b, stack, right)
+		a.fill(t, f.execution)
+		b.fill(t, f.execution)
 		onlyA := a.open(t, a.pair)
 		before := a.counts()
 		sel, err := onlyA.Fill(t.Context(), b.pair.panel, compose.FillRequest{
-			Width: stack.width, Height: stack.height, Policy: compose.MostProgress,
+			Width: b.trial.width, Height: b.trial.height, Policy: compose.MostProgress,
 		})
 		checkLabelledFailure(t, b.pair, sel, err, layout.ErrInvalidCapability)
 		a.checkCalls(t, "unbound second occurrence", before)
-		fillColumnPanel(t, onlyA, a.pair.panel, row.width, row.height, true)
+		fillColumnPanel(t, onlyA, a.pair.panel, a.trial.width, a.trial.height, true)
 	})
 
 	t.Run("measurement", func(t *testing.T) {
+		f := newLabelledIsolation(t)
+		a, b, probe := f.a, f.b, f.probe
 		c := a.pair.binding.Container
-		q := layout.ContainerRequest{Width: row.width}
+		q := layout.ContainerRequest{Width: a.trial.width}
 		probe.foreign = b.args[1]
-		got, err := e.Intrinsic(t.Context(), c, q)
+		got, err := f.execution.Intrinsic(t.Context(), c, q)
 		if got != (layout.IntrinsicWidths{}) {
 			t.Fatal("foreign description returned widths", got)
 		}
 		checkColumnFailure(t, a.pair, err, compose.ErrUnadmittedContent)
 		expired := probe.measurement
 		probe.foreign = compose.Content{}
-		if got, err := e.Intrinsic(t.Context(), c, q); err != nil || got != bounds {
-			t.Fatalf("measurement retry: %+v, %v, want %+v", got, err, bounds)
+		if got, err := f.execution.Intrinsic(t.Context(), c, q); err != nil || got != f.bounds {
+			t.Fatalf("measurement retry: %+v, %v, want %+v", got, err, f.bounds)
 		}
-		for _, s := range []compose.MeasurementServices{expired, probe.measurement, saved} {
-			got, err := s.Intrinsic(description, compose.IntrinsicRequest{Width: row.width})
+		for _, s := range []compose.MeasurementServices{expired, probe.measurement, f.saved} {
+			got, err := s.Intrinsic(a.args[1], compose.IntrinsicRequest{Width: a.trial.width})
 			if got != (layout.IntrinsicWidths{}) || !errors.Is(err, compose.ErrExpiredInvocation) {
 				t.Fatalf("expired measurement returned %+v, %v", got, err)
 			}
@@ -171,6 +197,9 @@ func TestLabelledIsolation(t *testing.T) {
 		{"cancellation", context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			f := newLabelledIsolation(t)
+			a, b, probe := f.a, f.b, f.probe
+			description := a.args[1]
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			probe.replace = func(q compose.LayoutRequest) (compose.Box, error) {
@@ -178,9 +207,9 @@ func TestLabelledIsolation(t *testing.T) {
 				case compose.ErrUnadmittedContent:
 					return probe.layouts.Layout(b.args[1], q)
 				case compose.ErrExpiredInvocation:
-					return saved.Layout(description, q)
+					return f.saved.Layout(description, q)
 				case content.ErrIncompleteComposition:
-					return stale, nil
+					return f.stale, nil
 				case context.Canceled:
 					cancel()
 					return probe.layouts.Layout(description, q)
@@ -189,7 +218,7 @@ func TestLabelledIsolation(t *testing.T) {
 				return compose.Box{}, tc.cause
 			}
 			before := a.counts()
-			sel, err := e.Fill(ctx, a.pair.panel, compose.FillRequest{Width: row.width, Height: row.height, Policy: compose.MostProgress})
+			sel, err := f.execution.Fill(ctx, a.pair.panel, compose.FillRequest{Width: a.trial.width, Height: a.trial.height, Policy: compose.MostProgress})
 			probe.replace = nil
 			checkLabelledFailure(t, a.pair, sel, err, tc.cause)
 			before.measures += 2
@@ -198,8 +227,8 @@ func TestLabelledIsolation(t *testing.T) {
 			if !errors.Is(probe.layouts.Check(), compose.ErrExpiredInvocation) {
 				t.Fatal("failed invocation left its layout service live")
 			}
-			fill(t, b, stack, right)
-			fill(t, a, row, left)
+			b.fill(t, f.execution)
+			a.fill(t, f.execution)
 		})
 	}
 }

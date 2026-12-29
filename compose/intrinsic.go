@@ -20,12 +20,16 @@ type IntrinsicRequest struct{ Width float32 }
 // fit guarantees. Unresolved percentage dependencies and unsupported policies
 // return errors. Exhausted input returns zero widths after all checks.
 //
-// Lifecycle, qualification and serialization rules match Layout and Fill.
+// Use [Execution.Intrinsic] for a bound container. Lifecycle and service
+// ownership rules match [LayoutService.Layout] and [LayoutService.Fill].
 // Cancellation or failure returns zero widths and leaves all input reusable.
 func (s *LayoutService) Intrinsic(ctx context.Context, input Content, request IntrinsicRequest) (layout.IntrinsicWidths, error) {
 	return s.intrinsicBound(ctx, input, request, nil)
 }
 
+// Measurement uses the same reservation permit as fitting. Check the
+// request and the owning session before returning zero for exhaustion,
+// without advancing the checkpoint or binding an independent input.
 func (s *LayoutService) intrinsicBound(ctx context.Context, input Content, request IntrinsicRequest, permit *executionIdentity) (layout.IntrinsicWidths, error) {
 	info, _ := input.Info()
 	fail := func(err error) (layout.IntrinsicWidths, error) {
@@ -51,17 +55,8 @@ func (s *LayoutService) intrinsicBound(ctx context.Context, input Content, reque
 		}
 		return content.MeasureBlock(ctx, input.data.block, request.Width, nil)
 	}
-	prepared, session := st.preparation(input)
-	if prepared == nil {
-		return fail(ErrInvalidContent)
-	}
-	if ctx == nil || !finiteNonnegative(request.Width) {
-		return fail(ErrInvalidRequest)
-	}
-	if err := ctx.Err(); err != nil {
-		return fail(err)
-	}
-	if err := session.Check(prepared); err != nil {
+	prepared, session, err := st.checkPreparedRequest(ctx, input, finiteNonnegative(request.Width))
+	if err != nil {
 		return fail(err)
 	}
 	if input.Empty() {

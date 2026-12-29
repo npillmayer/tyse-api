@@ -57,8 +57,10 @@ func arrangementInputs(host Content, inputs []Content) ([]content.PreparedInput,
 	return preparedInputs(inputs)
 }
 
-// Check the extraction against the whole host before exposing any inputs.
-// The engine checks the supported source and subtree shapes at binding.
+// Require all children of this exact whole host in extraction order.
+// A checked child keeps the original parent and ordinal. A new root
+// for the same source or a partially consumed child cannot fill its slot.
+// The engine checks the supported subtree shapes at binding.
 func checkInteriorInputs(host Content, inputs []Content) error {
 	if !host.Valid() || host.Empty() || !host.data.root.Valid() || host.data.checked != nil || host.data.service != nil ||
 		host.data.continuation.Valid() || host.data.prepared.Document() == nil {
@@ -83,16 +85,6 @@ func checkInteriorInputs(host Content, inputs []Content) error {
 		}
 	}
 	return nil
-}
-
-// Both sequence and arrangement declarations use extraction order.
-// The ordinal locates a candidate. Only the exact issued handle matches.
-func (i *invocation) authoredOrdinal(c Content) (int, bool) {
-	if !c.Valid() || c.data.scope == nil {
-		return 0, false
-	}
-	j := c.data.scope.ordinal
-	return j, j >= 0 && j < len(i.inputs) && i.inputs[j] == c
 }
 
 // Convert only native prepared scopes. A custom block has no prepared

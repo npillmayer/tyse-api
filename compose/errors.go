@@ -8,30 +8,35 @@ import (
 )
 
 var (
-	// ErrInvalidContent indicates invalid, uncovered or foreign content.
+	// ErrInvalidContent indicates invalid or uncovered material, a missing
+	// matching preparation, or a content kind the operation cannot accept.
 	ErrInvalidContent = errors.New("invalid extension content")
-	// ErrInvalidRequest indicates a missing context, unsupported policy or
-	// dimensions that are negative or nonfinite.
+	// ErrInvalidRequest includes missing contexts, unsupported policies,
+	// invalid dimensions and use of a service without text preparation
+	// support as [ExecutionConfig.TextService].
 	ErrInvalidRequest = errors.New("invalid extension request")
 	// ErrClosedService indicates a nil, zero or closed LayoutService or Execution.
 	ErrClosedService = errors.New("extension layout service is closed")
-	// ErrServiceBusy indicates use of an active executor or reserved service.
+	// ErrServiceBusy indicates reentry or use of a reserved service.
+	// Inside a callback use the services on the request.
 	ErrServiceBusy = errors.New("extension layout service is in use")
 	// ErrExpiredInvocation reports use of a scoped service after its callback returns.
 	ErrExpiredInvocation = errors.New("extension invocation has expired")
-	// ErrUnadmittedContent reports a value outside the current callback's inputs and results.
+	// ErrUnadmittedContent reports a value outside the inputs and results
+	// allowed for this call. Matching source identities alone are insufficient.
 	ErrUnadmittedContent = errors.New("content is outside this extension invocation")
 	// ErrInvalidExtensionOutput reports an invalid result from a callback.
 	ErrInvalidExtensionOutput = errors.New("invalid extension output")
 )
 
 // Error identifies a failed operation and its source root when available.
-// Err preserves the original cause, including preparation/backend errors,
-// cancellation, fitting interruption and work limits. Use errors.Is/As.
+// Use [errors.Is] to check a cause and [errors.As] to recover context.
+// A callback failure can also carry a *layout.ExtensionError identifying
+// the capability and operation. Cleanup errors can accompany the cause.
 type Error struct {
-	Op   string
-	Root content.Box
-	Err  error
+	Op   string      // operation that failed
+	Root content.Box // zero when no source root is available
+	Err  error       // underlying cause or joined errors
 }
 
 // Error reports the operation and its cause.

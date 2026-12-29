@@ -2,11 +2,51 @@ package compose_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/npillmayer/css-box-layout/layout"
 	"github.com/npillmayer/tyse-api/compose"
 )
+
+// Pass a fixed box through a producer without a text service. The result
+// keeps the original box and the producer's identity after execution closes.
+func ExampleExecution_Produce() {
+	box, err := compose.EmptyBox(20, 10)
+	if err != nil {
+		panic(err)
+	}
+	input, err := compose.NewBoxContent(box, compose.BlockOptions{})
+	if err != nil {
+		panic(err)
+	}
+	identity, err := compose.NewProducer("identity", []compose.Content{input}, nil)
+	if err != nil {
+		panic(err)
+	}
+	pass := compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
+		return r.Inputs[0], nil
+	})
+	execution, err := compose.NewExecution(compose.ExecutionConfig{
+		Producers: []compose.ProducerBinding{{Producer: identity, Callback: pass}},
+	})
+	if err != nil {
+		panic(err)
+	}
+	result, err := execution.Produce(context.Background(), identity)
+	if err := errors.Join(err, execution.Close()); err != nil {
+		panic(err)
+	}
+	block, err := result.FlowBlock()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("Producer =", result.Producer().Name())
+	fmt.Println("Same box =", block.Custom().Fixed() == box)
+	// Output:
+	// Producer = identity
+	// Same box = true
+}
 
 func ExampleExecution() {
 	ctx := context.Background()

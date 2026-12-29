@@ -14,12 +14,12 @@ type Item struct {
 	info   ItemInfo
 }
 
-// ItemKind distinguishes normalized blocks from prepared paragraph groups.
-// It does not describe CSS flex item generation or individual DOM children.
+// ItemKind distinguishes block items from prepared paragraph groups.
+// The zero value is invalid.
 type ItemKind uint8
 
 const (
-	// BlockItem is a normal-flow block, including an anonymous block wrapper.
+	// BlockItem is a block, including a custom entry or an anonymous wrapper.
 	BlockItem ItemKind = iota + 1
 	// ParagraphItem is one normalized inline group. Its spans, text and inline
 	// atomics are part of paragraph layout, not separate items in this view.
@@ -27,8 +27,8 @@ const (
 )
 
 // ItemInfo describes original source identity and remaining availability.
-// Box.Info supplies copied source styles and paint; it describes the whole
-// source box, not the shape or an executable version of the remaining suffix.
+// Box.Info describes the whole source box when present. A custom child
+// can have a zero Box. Use [Item.Content] to obtain the exact material.
 type ItemInfo struct {
 	Box       content.Box
 	Ordinal   int // zero-based child index in the original container or declared sequence
@@ -45,13 +45,13 @@ type ItemInfo struct {
 // expose the declared blocks, starting at ordinal zero with the prepared
 // prefix when present. Keeps introduce no extra items. A remainder uses
 // the fitted sequence's ordinals and exact checkpoint.
+// A responsive custom entry exposes its declared items. Fixed entries
+// and fixed remainders have no logical children to extract.
 //
-// Invalid content returns an error; exhausted content returns no items and no
-// error. Empty-looking children remain until their obligations are consumed.
+// Invalid content returns an error. Exhausted content returns no items
+// and no error. Empty-looking children remain until their obligations are consumed.
 // Inspection performs no backend work and remains usable after service/session
-// closure. A detached paragraph is a leaf, including when nonempty. Use
-// Item.Content for checked extraction; Box.Info alone does
-// not identify executable remaining material.
+// closure. A detached paragraph is a leaf, including when nonempty.
 func (c Content) Items() ([]Item, error) {
 	if !c.Valid() {
 		return nil, failure("items", content.Box{}, ErrInvalidContent)
@@ -122,6 +122,9 @@ func (i Item) Content() (Content, error) {
 	if !i.Valid() {
 		return Content{}, failure("item content", content.Box{}, ErrInvalidContent)
 	}
+	// Whole sequences preserve the issued handles used in coverage checks.
+	// After a split, the parent's continuation determines where each
+	// surviving child starts, even if its source and ordinal are unchanged.
 	if i.parent.sequence != nil || i.parent.checked != nil {
 		return i.parent.logical[i.info.Ordinal], nil
 	}

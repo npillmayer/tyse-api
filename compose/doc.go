@@ -1,94 +1,88 @@
-// Package compose lets clients measure, arrange and fill prepared material.
-// A [Content] value represents a whole input, its exact remainder or a sequence
-// of prepared blocks. A [Selection] pairs a finished [Box] with the unconsumed
-// [Content].
+// Package compose measures and fits content, assembles finished boxes and
+// lets Go callbacks supply content or arrange it at a given width.
+// All dimensions are in CSS pixels.
 //
-// # Choose the input
+// # Fit one input
 //
-// For a prepared document, use [NewLayoutService] with the matching snapshot,
-// session and fitting backend. Pass a covered block to [NewContent]. Inspect
-// [Content.Items] and call [Item.Content] to extract a block or paragraph from
-// the available material without advancing its parent.
+// [Content] holds the material available for a trial. For a fixed box,
+// use [NewBoxContent] and an [Execution] created with an empty
+// [ExecutionConfig]. For text, choose the service that owns the preparation.
 //
-// [Execution.ProduceInterior] and [Execution.ProduceSequenceChild] offer
-// a producer three scoped operations.
-// Prefix retrieves a heading declared for this host before the producer
-// runs. Supply its text and resolved style to content.PrepareWithPrefixes.
-// Sequence groups blocks and preserves any keeps. Keep requires all lines
-// of its paragraphs to fit together. Include a prepared heading first and
-// keep it with at least the first authored paragraph.
+//   - For a document, [NewLayoutService] borrows a matching snapshot,
+//     session and fitting backend. Pass a covered block to [NewContent].
+//   - For supplied text, [NewTextService] prepares paragraphs on demand.
+//     [LayoutService.PrepareText] takes a string and a resolved style.
+//     [LayoutService.PrepareGroup] preserves a whole paragraph's mixed
+//     styles, paint and source ranges.
 //
-// A document host can sit below ordinary blocks such as main and article.
-// Follow [Content.Items] and [Item.Content] from the residual root and keep
-// the whole host. Extract its arguments once from that same handle.
-// Leave content.ParagraphPrefix.Parent zero for a standalone warning.
-// Set it to the panel's source for a warning in a direct panel slot.
-//
-// For a sequence in document flow, install the binding from
-// [Execution.ProduceInterior] in pagelayout.PaginationConfig.Interiors.
-// The producer execution and layout service can close before search.
-// Keep the document session open for fitting.
-//
-// For a direct child of an arrangement host, [Execution.ProduceSequenceChild]
-// returns a reusable [Content] value. Extract the child and its paragraphs
-// with [Item.Content]. After production, close the execution and use the
-// document service to measure, lay out or fill the child independently.
-//
-// For an indivisible arrangement, pass the host's whole block items to
-// [NewContainer]. A child with a prepared heading requires the whole
-// result of [Execution.ProduceSequenceChild] in its original slot.
-// Call [Container.BindInterior] on the host used for extraction.
-// Install the result in pagelayout.PaginationConfig.Interiors and supply
-// the matching [Execution] in Containers through the last page trial.
-// Document bindings may share ordinary ancestors. Each owns a disjoint
-// subtree, so install only the panel for a warning in one of its slots.
-// Use the callback's [LayoutServices] for the original children. Leave
-// the active document session out of [ExecutionConfig.Services].
-//
-// For supplied paragraphs use [NewTextService]. [LayoutService.PrepareText]
-// takes literal UTF-8 and a resolved style. [LayoutService.PrepareGroup] accepts
-// a complete paragraph, preserving mixed styles, paint and source ranges.
-//
-// # Measure and place
+// Call [Execution.Fill] or [LayoutService.Fill] with the available width,
+// height and [MostProgress]. A successful [Selection] can still mean
+// nothing fit. Check [Selection.Progress] before placing [Selection.Box].
+// Keep [Selection.Rest] for the next trial, possibly at another width.
+// If nothing fit, Rest is the original input. A completed input leaves
+// a valid remainder whose [Content.Empty] method returns true.
 //
 // [LayoutService.Intrinsic] reports width bounds. [LayoutService.Layout]
-// completes the input and can retain overflow. [LayoutService.Fill] selects
-// a physically fitting prefix. Dimensions are CSS pixels. Check
-// [Selection.Progress] before placing the box. Resume [Selection.Rest] with
-// the same service, optionally at another width.
+// and [Execution.Layout] complete the input even when the result overflows.
+// Use [HBox], [VBox] or [Compose] to place finished boxes intact.
 //
-// Use [Compose], [HBox] and [VBox] to place finished boxes intact.
+// # Choose who supplies the regions
 //
-// # Place content in a document
+// If the caller supplies rectangles, try the same input in each one and
+// keep the selected result. For a queue of custom blocks, pass entries from
+// [Content.FlowBlock] to package [github.com/npillmayer/tyse-api/flow].
+// [NewContainerContent] lets a formatter respond to the width of each trial.
+// [NewTableContent] declares cuts in an already laid out table.
 //
-// Bind an empty static block in the main flow through pagelayout/content.LoadOptions.
-// ResolveBox supplies a fixed result. ResolveContainer accepts a declaration
-// from [Container.DocumentBlock] for generated paragraphs that wrap to each
-// trial width. The paginator keeps either interior together.
+// For document pagination, bind the content to the HTML block in its
+// original reading order. The paginator chooses frames and page breaks.
+// For an empty static block, use one of the resolvers in [content.LoadOptions].
 //
-// For responsive hosts, register the generated text service in [ExecutionConfig].
-// Leave out services borrowing the active document session. Pass the execution
-// in pagelayout.PaginationConfig.Containers or in each content.FitRequest and
-// content.IntrinsicRequest for direct trials on the document fitter.
+//   - ResolveBox supplies a fixed box.
+//   - ResolveContainer uses [Container.DocumentBlock] for generated
+//     paragraphs that reflow together at each width.
+//   - ResolveStructure uses [Paragraphs], [KeepTogether] and
+//     [content.NewStructure]. The document session prepares the text.
+//     It can span frames wherever the groups allow a break.
 //
-// Use [Paragraphs] and [KeepTogether] to declare groups of unprepared
-// paragraphs for pagelayout/content.NewStructure. Return the declaration
-// from content.LoadOptions.ResolveStructure. The document session prepares
-// these paragraphs alongside HTML text. They can span frames, subject to
-// their keeps, without a separate execution or text service.
+// # Arrange existing document content
 //
-// # Fill caller-supplied regions
+// Follow [Content.Items] and [Item.Content] from the residual root to the
+// whole host, even below ordinary blocks such as main and article. Extract
+// all direct block arguments in order from that same host handle.
 //
-// For caller-supplied regions, [NewExecution] binds producers, formatters
-// and fragmenters for one run. [NewBoxContent],
-// [NewContainerContent] and [NewTableContent] admit custom flow entries.
-// [Content.FlowBlock] exports an entry for github.com/npillmayer/tyse-api/flow.
+// For a sequence in reading order, [Execution.ProduceInterior] lets a
+// producer group the supplied blocks and keep paragraphs together. Prepare
+// a heading with [content.PrepareWithPrefixes] before calling the producer.
+// Retrieve it with Prefix and keep it with at least the first paragraph.
+// Install the resulting binding in pagelayout.PaginationConfig.Interiors.
+// The producer execution and layout service may close before page search.
+// Keep the document session open for fitting.
 //
-// # Lifetime
+// For an indivisible spatial arrangement, pass the children to [NewContainer]
+// and call [Container.BindInterior] on the host used for extraction. If a
+// direct child has a prepared heading, use [Execution.ProduceSequenceChild]
+// and place its whole result in the original slot. Set the heading's
+// [content.ParagraphPrefix.Parent] to the panel's source for this case.
+// Leave Parent zero for a standalone heading. Bind only the enclosing panel
+// in Interiors. Bound subtrees may share ancestors but must be disjoint.
 //
-// Serialize all use of services and shared backends, including Close. Copies
-// share a lifecycle. A document service borrows its session. A text service
-// owns the sessions it creates. Close an [Execution] separately from its
-// borrowed services. Finished boxes remain usable after closure while the
-// caller keeps borrowed rendering resources valid.
+// Supply the matching [Execution] in pagelayout.PaginationConfig.Containers
+// through the last formatter trial. For direct fitting or measurement,
+// pass it in [content.FitRequest.Containers] or [content.IntrinsicRequest.Containers].
+// Register services for generated text. The document fitter lends access to
+// authored children through the callback's services. Leave services using
+// the active document session out of [ExecutionConfig.Services].
+//
+// # Ownership and lifetime
+//
+// [NewExecution] binds producers, formatters and fragmenters. Use callback
+// services synchronously and only during the call. Serialize all access
+// to an execution and its shared services and backends, including Close.
+//
+// [Execution.Close] releases bindings. Close borrowed services separately.
+// A document service leaves its session to the host. A text service closes
+// the sessions it created. Keep the originating service open to resume
+// prepared remainders. A finished [Box] remains usable after closure while
+// the caller keeps borrowed rendering resources valid.
 package compose

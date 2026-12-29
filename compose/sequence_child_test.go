@@ -51,17 +51,34 @@ func (x sequenceChildTrial) execution(t *testing.T, work uint64, callback compos
 	return sequenceExecution(t, compose.ExecutionConfig{Services: []*compose.LayoutService{x.service}, MaxWork: work}, x.args, callback)
 }
 
-func childOpening(r compose.ProduceRequest) (compose.Content, error) {
-	s := r.Services.(sequenceBuilder)
+func keepChildOpening(r compose.ProduceRequest, s sequenceBuilder) (compose.Content, error) {
 	h, err := s.Prefix()
 	if err != nil {
 		return compose.Content{}, err
 	}
-	open, err := s.Keep(h, r.Inputs[0])
+	return s.Keep(h, r.Inputs[0])
+}
+
+func childOpening(r compose.ProduceRequest) (compose.Content, error) {
+	s := r.Services.(sequenceBuilder)
+	open, err := keepChildOpening(r, s)
 	if err != nil {
 		return compose.Content{}, err
 	}
 	return s.Sequence(open, r.Inputs[1], r.Inputs[2])
+}
+
+func childOpeningAndTail(r compose.ProduceRequest) (compose.Content, error) {
+	s := r.Services.(sequenceBuilder)
+	open, err := keepChildOpening(r, s)
+	if err != nil {
+		return compose.Content{}, err
+	}
+	tail, err := s.Keep(r.Inputs[1:]...)
+	if err != nil {
+		return compose.Content{}, err
+	}
+	return s.Sequence(open, tail)
 }
 
 func TestSequenceChildInspection(t *testing.T) {
@@ -125,22 +142,7 @@ func TestSequenceChildPrograms(t *testing.T) {
 	// Give the second production a keep over the remaining two paragraphs.
 	// All three programs share W's source and preparation.
 	first, p := x.execution(t, 4, childOpening)
-	second, q := x.execution(t, 5, func(r compose.ProduceRequest) (compose.Content, error) {
-		s := r.Services.(sequenceBuilder)
-		h, err := s.Prefix()
-		if err != nil {
-			return compose.Content{}, err
-		}
-		open, err := s.Keep(h, r.Inputs[0])
-		if err != nil {
-			return compose.Content{}, err
-		}
-		tail, err := s.Keep(r.Inputs[1:]...)
-		if err != nil {
-			return compose.Content{}, err
-		}
-		return s.Sequence(open, tail)
-	})
+	second, q := x.execution(t, 5, childOpeningAndTail)
 	a, err := first.ProduceSequenceChild(t.Context(), x.child, p)
 	if err != nil {
 		t.Fatal(err)

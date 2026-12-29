@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -8,13 +9,19 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 )
 
-// LayoutService measures, lays out and fills Content using explicit preparation and fitting
-// services. Copies share a lifecycle and fitter cache. All use, including Close,
-// must be serialized with other uses of the borrowed session and backend.
+// LayoutService measures, lays out and fills [Content]. Use [NewLayoutService]
+// for a prepared document or [NewTextService] for supplied paragraphs.
+// The zero value is closed. Copies share a lifetime and fitter cache.
+// Serialize all calls, including Close, with other uses of the same
+// session and backend.
 type LayoutService struct{ state *layoutServiceState }
 
 type serviceIdentity struct{ marker byte }
 
+// A document service borrows prepared and session. A text service owns
+// the pairs in texts and records creation order for rollback and Close.
+// The reservation spans the whole execution call. The busy flag covers
+// just one operation within it and prevents reentry through another copy.
 type layoutServiceState struct {
 	reserved     *executionIdentity
 	textPreparer content.Preparer
@@ -30,6 +37,8 @@ type layoutServiceState struct {
 	closed       bool
 }
 
+// Two extractions of the same root can have different starting points
+// or checked sequences. Only the matching fitter can resume its checkpoint.
 type fitterKey struct {
 	preparation content.PreparationID
 	root        content.Box
@@ -99,8 +108,29 @@ func (st *layoutServiceState) preparation(input Content) (*content.PreparedSnaps
 	return nil, nil
 }
 
-// Fixed content needs no paragraph work, but use through a LayoutService still
-// observes that service's borrowed/owned preparation lifecycle.
+// For prepared content, report ownership errors before request errors,
+// then cancellation before a stale session. Even an exhausted remainder
+// must pass these checks. Only nonempty input needs a fitter.
+func (st *layoutServiceState) checkPreparedRequest(ctx context.Context, input Content, validRequest bool) (*content.PreparedSnapshot, *content.PreparationSession, error) {
+	prepared, session := st.preparation(input)
+	if prepared == nil {
+		return nil, nil, ErrInvalidContent
+	}
+	if ctx == nil || !validRequest {
+		return nil, nil, ErrInvalidRequest
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if err := session.Check(prepared); err != nil {
+		return nil, nil, err
+	}
+	return prepared, session, nil
+}
+
+// Reserving a service requires all its sessions to be live. A custom
+// block has no preparation of its own, so direct calls apply the same
+// check before validating the block request.
 func (st *layoutServiceState) checkPreparations() error {
 	if st.prepared.ID().Valid() {
 		if err := st.session.Check(&st.prepared); err != nil {
@@ -115,8 +145,8 @@ func (st *layoutServiceState) checkPreparations() error {
 	return nil
 }
 
-// Each extraction or child production has its own scope. Only copies
-// and remainders of that occurrence share its continuation program.
+// Keep a fitter across width changes. Close removes the cache, and a
+// failed producer removes only the entries for preparations it created.
 func (st *layoutServiceState) fitter(input Content, prepared *content.PreparedSnapshot, session *content.PreparationSession) (*content.Fitter, error) {
 	d := input.data
 	key := fitterKey{preparation: prepared.ID(), root: d.root, scope: d.scope}

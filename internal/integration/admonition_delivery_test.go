@@ -222,3 +222,46 @@ func TestAdmonitionDelivery(t *testing.T) {
 	t.Logf("one preflight, six preparations, one producer call, %d measurements and %d fits, no replay fits",
 		fitter.measures, calls-fitter.measures)
 }
+
+// Keep the standalone page cuts from TySE's PDF controls. Here we can
+// also inspect the consumed space and the exact source range on resumption.
+func TestAdmonitionPageControls(t *testing.T) {
+	opening := admonitionPages(412)[1].parts
+	story := authoredStory{
+		name: "standalone.html", html: authoredPrefix + authoredWarningSection + "</body>",
+		roles: []string{"P1", "P2", "P3"},
+		layouts: []authoredLayout{
+			{authoredFrame{412, 480}, [][]authoredBreak{roomyAdmonition()[0].parts[1:5]}},
+			{authoredFrame{412, 170}, [][]authoredBreak{opening, admonitionSuffix(412)[:2]}},
+			{authoredFrame{412, 110}, [][]authoredBreak{
+				opening[:2],
+				{{"P2", 3, 0, 136, " ", "before you install the update."}},
+				{completePart("P2", 1, 136, 166), completePart("P3", 1, 0, 38)},
+			}},
+		},
+	}
+	a, _ := admonitionProduction(t, story)
+	interiors, err := a.bind(t, t.Context(), 4, composeAdmonition)
+	if err != nil || len(interiors) != 1 {
+		t.Fatalf("expected one warning: %v", err)
+	}
+	h := checkAdmonitionHeading(t, a.run.prepared, a.occurrences[0].host)
+	selected := retainAuthoredPages(t, a.run, story, interiors)
+	selected.groups[h.Group.SourceIdentity()] = authoredPageGroup{"H", h}
+	want := [][]int{{219}, {120, 99}, {48, 113, 58}}
+	for i, trial := range story.layouts {
+		pages := selected.replay(t, trial)
+		var counts []int
+		for _, page := range pages {
+			n := 0
+			for _, part := range page.parts {
+				n += len(part.glyphs)
+			}
+			counts = append(counts, n)
+		}
+		if !slices.Equal(counts, want[i]) {
+			t.Fatalf("frame %+v: painted %v glyphs, want %v", trial.size, counts, want[i])
+		}
+	}
+	a.occurrences[0].checkCounts(t, 1, 1)
+}

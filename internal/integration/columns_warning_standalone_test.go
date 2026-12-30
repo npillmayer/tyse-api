@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -18,7 +19,7 @@ import (
 
 // Publish the batch only after every warning has passed validation and
 // the producer execution has released the document service.
-func (d columnsDocument) produceWarnings(t *testing.T, occurrences []authoredProducer, callback compose.ProducerFunc) ([]compose.Content, error) {
+func (d columnsDocument) produceWarnings(t *testing.T, ctx context.Context, occurrences []authoredProducer, callback compose.ProducerFunc) ([]compose.Content, error) {
 	t.Helper()
 	defer d.checkCalls(t, "child production", d.counts())
 	cfg := compose.ExecutionConfig{Services: []*compose.LayoutService{d.service}, MaxWork: 4}
@@ -32,7 +33,7 @@ func (d columnsDocument) produceWarnings(t *testing.T, occurrences []authoredPro
 	staged := make([]compose.Content, len(occurrences))
 	for i := range occurrences {
 		o := &occurrences[i]
-		w, err := e.ProduceSequenceChild(t.Context(), o.host.block, o.producer)
+		w, err := e.ProduceSequenceChild(ctx, o.host.block, o.producer)
 		if err != nil {
 			if w.Valid() {
 				t.Error("failed producer published a child")
@@ -55,31 +56,41 @@ func (f warningColumnFixture) produceWarning(t *testing.T) compose.Content {
 		t.Fatal(err)
 	}
 	occurrences := []authoredProducer{o}
-	out, err := f.produceWarnings(t, occurrences, composeAdmonition)
+	out, err := f.produceWarnings(t, t.Context(), occurrences, composeAdmonition)
 	if err != nil || len(out) != 1 {
 		t.Fatalf("expected one warning: %v", err)
 	}
 	occurrences[0].checkCounts(t, 1, 1)
 	t.Cleanup(func() { occurrences[0].checkCounts(t, 1, 1) })
-	w := out[0]
+	if len(f.paragraphs) != 3 {
+		t.Fatal("expected three original paragraphs in the warning fixture")
+	}
+	checkWarningChild(t, o, out[0])
+	return out[0]
+}
+
+func checkWarningChild(t *testing.T, o authoredProducer, w compose.Content) {
+	t.Helper()
 	info, ok := w.Info()
-	raw, _ := f.section.block.Info()
-	if !ok || info != raw || w == f.section.block || w.Producer() != o.producer.Capability() {
+	raw, _ := o.host.block.Info()
+	if !ok || info != raw || w == o.host.block || w.Producer() != o.producer.Capability() {
 		t.Fatal("lost the child or producer identity")
 	}
 	items, err := w.Items()
-	if err != nil || len(items) != 4 {
-		t.Fatalf("expected H and three paragraphs: %v", err)
+	if err != nil || len(items) != 1+len(o.args) {
+		t.Fatalf("expected H and %d paragraphs: %v", len(o.args), err)
 	}
-	h, _ := f.run.prepared.Prefix(info.Root)
+	h, ok := o.host.prepared.Prefix(info.Root)
+	if !ok {
+		t.Fatal("missing prepared warning heading")
+	}
 	for i, item := range items {
 		c, err := item.Content()
 		ci, _ := c.Info()
-		if err != nil || i == 0 && ci.Root != h.Root() || i > 0 && c != f.paragraphs[i-1] {
+		if err != nil || i == 0 && ci.Root != h.Root() || i > 0 && c != o.args[i-1] {
 			t.Fatalf("unexpected warning item %d: %v", i, err)
 		}
 	}
-	return w
 }
 
 // Use the standalone admonition's page expectations on a single selected
@@ -188,14 +199,12 @@ func TestColumnsWarningSecondFailure(t *testing.T) {
 		t.Fatalf("expected two marked panels: %v", err)
 	}
 	pairs := []authoredObservation{seen, seen}
-	var prefixes []content.ParagraphPrefix
+	prefixes, err := seen.showcasePrefixes(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := range pairs {
 		pairs[i].hosts = seen.hosts[2*i : 2*i+2]
-		prefix, err := columnWarningPrefix(pairs[i])
-		if err != nil {
-			t.Fatal(err)
-		}
-		prefixes = append(prefixes, prefix)
 	}
 	run := prepareAuthoredContent(t, doc, prefixes...)
 	d := openColumnsDocument(t, run, seen)
@@ -213,7 +222,7 @@ func TestColumnsWarningSecondFailure(t *testing.T) {
 		}
 	}
 	stop := errors.New("stop after building the second warning")
-	out, err := d.produceWarnings(t, occurrences, func(r compose.ProduceRequest) (compose.Content, error) {
+	out, err := d.produceWarnings(t, t.Context(), occurrences, func(r compose.ProduceRequest) (compose.Content, error) {
 		group, err := composeAdmonition(r)
 		if err == nil && slices.Equal(r.Inputs, occurrences[1].args) {
 			return group, stop

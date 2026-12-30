@@ -1,5 +1,8 @@
 # C3 — Define each compiled TySE extension in one place
 
+**Historical plan.** The [showcase migration](../SHOWCASE-PLAN.md) supersedes
+the decision to ship the three examples in TySE.
+
 **Implementation complete · 6 of 6 steps passed.** The [C2 review](C2-PLAN.md#recommendation-for-c3)
 found eleven places that explicitly referenced `labelled` or its
 selection field. Adding the formatter required no new operation in `compose`.

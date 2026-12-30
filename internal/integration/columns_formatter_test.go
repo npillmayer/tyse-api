@@ -1,7 +1,6 @@
 package integration_test
 
 import (
-	"errors"
 	"fmt"
 	"math"
 
@@ -28,15 +27,15 @@ var (
 	_ compose.ContainerFormatter = AdaptiveColumns{}
 	_ compose.IntrinsicFormatter = AdaptiveColumns{}
 
-	errColumnWidth = errors.New("columns cannot fill the offered width exactly")
+	errColumnWidth = fmt.Errorf("columns cannot fill the offered width exactly: %w", compose.ErrInvalidExtensionOutput)
 )
 
-func checkColumnInputs(items []compose.Content, gap float32) error {
+func checkColumnInputs(items []compose.Content, width, gap float32) error {
 	if len(items) != 2 {
 		return fmt.Errorf("columns require two items, got %d: %w", len(items), compose.ErrInvalidContent)
 	}
-	if !(gap >= 0 && gap <= math.MaxFloat32) {
-		return fmt.Errorf("invalid column gap %g: %w", gap, compose.ErrInvalidRequest)
+	if !(gap >= 0 && gap <= math.MaxFloat32 && width >= 0 && width <= math.MaxFloat32) {
+		return fmt.Errorf("invalid width %g or column gap %g: %w", width, gap, compose.ErrInvalidRequest)
 	}
 	return nil
 }
@@ -44,14 +43,14 @@ func checkColumnInputs(items []compose.Content, gap float32) error {
 // The offer resolves the children's CSS dimensions. The widest minimum
 // and the widest maximum can come from different items.
 func columnRequirements(r compose.MeasureRequest, gap float32) (layout.IntrinsicWidths, error) {
-	if err := checkColumnInputs(r.Items, gap); err != nil {
+	if err := checkColumnInputs(r.Items, r.Width, gap); err != nil {
 		return layout.IntrinsicWidths{}, err
 	}
 	var bounds layout.IntrinsicWidths
-	for _, item := range r.Items {
+	for i, item := range r.Items {
 		child, err := r.Services.Intrinsic(item, compose.IntrinsicRequest{Width: r.Width})
 		if err != nil {
-			return layout.IntrinsicWidths{}, err
+			return layout.IntrinsicWidths{}, fmt.Errorf("measure column %d: %w", i, err)
 		}
 		bounds.MinContent = max(bounds.MinContent, child.MinContent)
 		bounds.MaxContent = max(bounds.MaxContent, child.MaxContent)
@@ -107,7 +106,7 @@ func layoutBlockAtWidth(services compose.LayoutServices, item compose.Content, w
 
 // Both columns arrangements give the two intact blocks equal widths.
 func layoutColumnChildren(r compose.ComposeRequest, track, gap float32) ([2]compose.Box, error) {
-	if err := checkColumnInputs(r.Items, gap); err != nil {
+	if err := checkColumnInputs(r.Items, r.ContentWidth, gap); err != nil {
 		return [2]compose.Box{}, err
 	}
 	if !(track > 0 && track <= math.MaxFloat32) {
@@ -117,7 +116,7 @@ func layoutColumnChildren(r compose.ComposeRequest, track, gap float32) ([2]comp
 	for i, item := range r.Items {
 		child, err := layoutBlockAtWidth(r.Services, item, track)
 		if err != nil {
-			return [2]compose.Box{}, err
+			return [2]compose.Box{}, fmt.Errorf("lay out column %d: %w", i, err)
 		}
 		children[i] = child
 	}

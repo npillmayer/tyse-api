@@ -193,10 +193,11 @@ func authoredAttribute(src content.SourceInfo, key string) (string, bool) {
 	return "", false
 }
 
-func observeAuthored(name, markup string) (*content.Document, authoredObservation, error) {
+func observeAuthored(name, markup string, sheets ...content.Stylesheet) (*content.Document, authoredObservation, error) {
 	var seen authoredObservation
 	doc, err := content.Load(strings.NewReader(markup), content.LoadOptions{
-		SourceName: name,
+		SourceName:  name,
+		Stylesheets: sheets,
 		ResolveBox: func(src content.SourceInfo) (layout.Box, bool, error) {
 			seen.visits = append(seen.visits, src)
 			if _, marked := authoredAttribute(src, "data-tyse"); marked {
@@ -388,21 +389,20 @@ func (seen authoredObservation) preparedHost(run authoredRun, index int) (author
 // ResolveBox visits elements only. Collect direct elements in source order
 // independently of layout. Any visible text alongside them must still be
 // accounted for by the normalized item check below.
-func (h authoredHost) sourceChildren() ([]content.SourceRef, error) {
-	doc := h.prepared.Document()
-	var children []content.SourceRef
-	for _, id := range h.src.Children {
+func authoredChildren(doc *content.Document, host content.SourceInfo) ([]content.SourceInfo, error) {
+	var children []content.SourceInfo
+	for _, id := range host.Children {
 		child, ok := doc.NodeSource(id)
-		if !ok || child.Parent != h.src.Source.NodeID {
-			return nil, fmt.Errorf("%s: invalid child %d", h.src.Source.Path, id)
+		if !ok || child.Parent != host.Source.NodeID {
+			return nil, fmt.Errorf("%s: invalid child %d", host.Source.Path, id)
 		}
-		if child.Kind != h.src.Kind || child.Classification != content.SourceResidual {
+		if child.Kind != host.Kind || child.Classification != content.SourceResidual {
 			continue
 		}
-		if child.Tree != h.src.Tree || child.Channel != "main" {
-			return nil, fmt.Errorf("%s: child %s outside the main tree", h.src.Source.Path, child.Source.Path)
+		if child.Tree != host.Tree || child.Channel != "main" {
+			return nil, fmt.Errorf("%s: child %s outside the main tree", host.Source.Path, child.Source.Path)
 		}
-		children = append(children, child.Source)
+		children = append(children, child)
 	}
 	return children, nil
 }
@@ -410,7 +410,7 @@ func (h authoredHost) sourceChildren() ([]content.SourceRef, error) {
 // Only direct, intact block children are supported in this experiment.
 // Extract from the retained parent so each argument has its own bounded scope.
 func (h authoredHost) arguments() ([]compose.Content, error) {
-	sources, err := h.sourceChildren()
+	sources, err := authoredChildren(h.prepared.Document(), h.src)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +432,7 @@ func (h authoredHost) arguments() ([]compose.Content, error) {
 		if !ok || info.Kind != compose.BlockItem || info.Continued || info.Ordinal != i || box.Source.NodeID == 0 {
 			return nil, fmt.Errorf("%s: expected a fresh authored block at ordinal %d, got box %d (%s)", path, i, box.ID, box.Source.Path)
 		}
-		if box.Tree != h.src.Tree || i >= len(sources) || box.Source != sources[i] {
+		if box.Tree != h.src.Tree || i >= len(sources) || box.Source != sources[i].Source {
 			return nil, fmt.Errorf("%s: unmatched block at ordinal %d, box %d, source %q", path, i, box.ID, box.Source.Path)
 		}
 		arg, err := item.Content()
@@ -447,7 +447,7 @@ func (h authoredHost) arguments() ([]compose.Content, error) {
 		args = append(args, arg)
 	}
 	if len(args) != len(sources) {
-		return nil, fmt.Errorf("%s: missing block for child %d (%s)", path, len(args), sources[len(args)].Path)
+		return nil, fmt.Errorf("%s: missing block for child %d (%s)", path, len(args), sources[len(args)].Source.Path)
 	}
 	return args, nil
 }

@@ -41,8 +41,8 @@ func ExampleExecution_ProduceInterior_heading() {
 			Keep(...compose.Content) (compose.Content, error)
 			Sequence(...compose.Content) (compose.Content, error)
 		})
-		if !ok || len(r.Inputs) != 3 {
-			return compose.Content{}, errors.New("expected a heading service and three warning paragraphs")
+		if !ok || len(r.Inputs) == 0 {
+			return compose.Content{}, errors.New("expected sequence services and at least one warning paragraph")
 		}
 		h, err := s.Prefix()
 		if err != nil {
@@ -52,7 +52,8 @@ func ExampleExecution_ProduceInterior_heading() {
 		if err != nil {
 			return compose.Content{}, err
 		}
-		return s.Sequence(opening, r.Inputs[1], r.Inputs[2])
+		r.Inputs[0] = opening // The request owns its input slice.
+		return s.Sequence(r.Inputs...)
 	})
 
 	fitter := prep.FittingAdapter()

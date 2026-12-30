@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Updating the catalogue</title>
+  <style>
+    article { padding:14px 11px; border:1px solid #86ada4; }
+    article + article { break-before:page; }
+    #backup .warning { color:#185239; }
+  </style>
+</head>
+<body>
+  <main>
+    <article id="backup">
+      <p class="series">FIELD GUIDE   /   01</p>
+      <h1>Make a backup</h1>
+      <section class="warning" data-tyse="admonition" data-title="Before you begin">
+        <p>Close the catalogue. Save a copy of <strong>catalogue.db</strong> on a separate device.</p>
+        <p>Check that you can open the copy before installing the update.</p>
+      </section>
+      <p class="next">Install the update and reopen the catalogue.</p>
+    </article>
+    <article id="verify">
+      <p class="series">FIELD GUIDE   /   02</p>
+      <h1>Check the update</h1>
+      <div data-tyse="columns" data-gap="24">
+        <section class="warning" data-tyse="admonition" data-title="Keep the backup">
+          <p>Leave the original copy intact until both checks pass.</p>
+        </section>
+        <div class="card">
+          <p class="label">VERIFY THE RECORDS</p>
+          <p>Compare the first and last entries. Check the total number of records.</p>
+        </div>
+      </div>
+      <p class="next">If any entries are missing, restore the backup.</p>
+    </article>
+  </main>
+</body>
+</html>

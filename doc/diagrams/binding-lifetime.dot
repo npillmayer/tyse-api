@@ -5,11 +5,11 @@ digraph BindingLifetime {
           color="#8ca6c3", fillcolor="#eff5fc", penwidth=1.2]
     edge [fontname="Helvetica", fontsize=11, fontcolor="#344f6d",
           color="#617c99", penwidth=1.2, arrowsize=0.72]
-    load [label=<<B>Observe and plan</B><BR/>Identify hosts and declare headings>]
+    load [label=<<B>Observe and plan</B><BR/>Identify hosts and declare prefixes>]
     prepare [label=<<B>PrepareWithPrefixes</B><BR/>Open the document session>]
-    produce [label=<<B>Run producers</B><BR/>Group prepared blocks once per warning>]
+    produce [label=<<B>Run producers</B><BR/>Group prepared blocks per occurrence>]
     bind [label=<<B>Bind formatters</B><BR/>Install the complete set of interiors>]
-    search [label=<<B>Search pages</B><BR/>Try whole panels at each offered width>]
+    search [label=<<B>Search pages</B><BR/>Try whole interiors at each offered width>]
     replay [label=<<B>Shipout</B><BR/>Replay selected pages with borrowed fonts>,
             color="#4d9d89", fillcolor="#e2f5ee"]
     node [color="#c79535", fillcolor="#fff4d9"]

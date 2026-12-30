@@ -63,20 +63,9 @@ func openWrappedDocument(t *testing.T) columnsDocument {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := admonitionPrefix(seen.document, seen.hosts[0])
+	prefixes, err := seen.showcasePrefixes(doc)
 	if err != nil {
 		t.Fatal(err)
-	}
-	// The article is an ordinary ancestor. Only a panel qualifies Parent.
-	prefixes := []content.ParagraphPrefix{first}
-	for i := 1; i < len(seen.hosts); i += 2 {
-		pair := seen
-		pair.hosts = seen.hosts[i : i+2]
-		q, err := columnWarningPrefix(pair)
-		if err != nil {
-			t.Fatal(err)
-		}
-		prefixes = append(prefixes, q)
 	}
 	run := prepareAuthoredContent(t, doc, prefixes...)
 	run.plan = plan

@@ -60,7 +60,10 @@ func columnsGap(src content.SourceInfo) (float32, error) {
 // Both examples use decimal integers in CSS pixels. Check the upper
 // bound before converting back because rounding can carry into 2^64.
 func blockGap(src content.SourceInfo) (float32, error) {
-	raw, _ := authoredAttribute(src, "data-gap")
+	raw, err := showcaseAttribute(src, "data-gap")
+	if err != nil {
+		return 0, err
+	}
 	n, err := strconv.ParseUint(raw, 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("%s: data-gap: %w", src.Source.Path, err)

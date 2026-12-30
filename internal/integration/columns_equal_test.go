@@ -131,7 +131,8 @@ func TestColumnsEqualBudget(t *testing.T) {
 	width := math.Nextafter32(250, 251)
 	row, err := e.Compose(t.Context(), container, layout.ContainerRequest{Width: width})
 	var ext *layout.ExtensionError
-	if row.Valid() || !errors.Is(err, errColumnWidth) || !errors.As(err, &ext) || ext.Capability != container.Capability() {
+	if row.Valid() || !errors.Is(err, errColumnWidth) || !errors.Is(err, compose.ErrInvalidExtensionOutput) ||
+		!errors.As(err, &ext) || ext.Capability != container.Capability() {
 		t.Fatalf("expected a packing error for this capability, got %v", err)
 	}
 	row, err = e.Compose(t.Context(), container, layout.ContainerRequest{Width: 250})
@@ -142,6 +143,19 @@ func TestColumnsEqualBudget(t *testing.T) {
 
 func TestColumnsEqualInputs(t *testing.T) {
 	f := prepareColumns(t)
+	// Call the policy directly so execution's own width checks cannot mask
+	// a bad request. No child service should be needed to reject it.
+	policy := TwoColumns{Gap: 12}
+	for _, w := range []float32{-1, float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1))} {
+		bounds, err := policy.Intrinsic(compose.MeasureRequest{Items: f.args, Width: w})
+		if bounds != (layout.IntrinsicWidths{}) || !errors.Is(err, compose.ErrInvalidRequest) {
+			t.Fatalf("measure at %g: %+v, %v", w, bounds, err)
+		}
+		row, err := policy.Compose(compose.ComposeRequest{Items: f.args, ContentWidth: w})
+		if row.Valid() || !errors.Is(err, compose.ErrInvalidRequest) {
+			t.Fatalf("compose at %g: %v", w, err)
+		}
+	}
 	for _, tc := range []struct {
 		items []compose.Content
 		gap   float32
@@ -177,9 +191,11 @@ func TestColumnsEqualIntrinsicRounding(t *testing.T) {
 	controls := f.direct(t, 200)
 	minimum := 2 * controls[0].bounds.MinContent
 	maximum := 2 * controls[1].bounds.MaxContent
+	pair := f.declare(t, &tracedColumns{policy: TwoColumns{}})
+	f.measureColumns(t, f.open(t, pair), pair, 412, layout.IntrinsicWidths{MinContent: minimum, MaxContent: maximum})
 	// A positive addition smaller than one step must still enlarge each
 	// endpoint, even if ordinary addition in float64 loses the gap.
-	pair := f.declare(t, &tracedColumns{policy: TwoColumns{Gap: math.SmallestNonzeroFloat32}})
+	pair = f.declare(t, &tracedColumns{policy: TwoColumns{Gap: math.SmallestNonzeroFloat32}})
 	f.measureColumns(t, f.open(t, pair), pair, 412, layout.IntrinsicWidths{
 		MinContent: math.Nextafter32(minimum, math.MaxFloat32),
 		MaxContent: math.Nextafter32(maximum, math.MaxFloat32),

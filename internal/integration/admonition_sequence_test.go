@@ -11,15 +11,15 @@ import (
 )
 
 // The title and style were declared before preparation. The producer
-// only needs the prepared heading and the three original arguments.
+// only needs the prepared heading and one or more original paragraphs.
 func composeAdmonition(r compose.ProduceRequest) (compose.Content, error) {
 	s, ok := r.Services.(interface {
 		Prefix() (compose.Content, error)
 		Sequence(...compose.Content) (compose.Content, error)
 		Keep(...compose.Content) (compose.Content, error)
 	})
-	if !ok || len(r.Inputs) != 3 {
-		return compose.Content{}, errors.New("expected a warning with three paragraphs")
+	if !ok || len(r.Inputs) == 0 {
+		return compose.Content{}, errors.New("expected sequence services and at least one warning paragraph")
 	}
 	h, err := s.Prefix()
 	if err != nil {
@@ -29,12 +29,14 @@ func composeAdmonition(r compose.ProduceRequest) (compose.Content, error) {
 	if err != nil {
 		return compose.Content{}, err
 	}
-	return s.Sequence(opening, r.Inputs[1], r.Inputs[2])
+	parts := slices.Clone(r.Inputs)
+	parts[0] = opening
+	return s.Sequence(parts...)
 }
 
 func admonitionProduction(t *testing.T, story authoredStory) (authoredProduction, *warningPreparer) {
 	t.Helper()
-	run, seen, backend := prepareAdmonition(t, story)
+	run, seen, backend := prepareShowcases(t, story)
 	a, err := newAuthoredProduction(run, seen)
 	if err != nil {
 		t.Fatal(err)
@@ -130,4 +132,50 @@ func TestAdmonitionSequenceSecondFailure(t *testing.T) {
 	first.checkCounts(t, 1, 1)
 	second.checkCounts(t, 1, 0)
 	second.checkFailure(t, err, stop)
+}
+
+// A two-line frame leaves room for the heading after the lead, but not
+// for the opening pair. Later paragraphs can use the next frame.
+func TestAdmonitionParagraphs(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		count      int
+		want       []string
+	}{
+		{"one", "<p>First</p>", 1, []string{"Lead", "Save & verify|First"}},
+		{"two", "<p>First</p><p>Second</p>", 2, []string{"Lead", "Save & verify|First", "Second"}},
+		{"four", "<p>First</p><p>Second</p><p>Third</p><p>Last</p>", 4,
+			[]string{"Lead", "Save & verify|First", "Second|Third", "Last"}},
+		// An empty authored block still supplies a whole argument.
+		{"empty first", "<p></p><p>Second</p>", 2, []string{"Lead|Save & verify|", "Second"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			story := authoredStory{name: "warning.html", html: authoredPrefix +
+				`<p>Lead</p><section data-tyse="admonition" data-title="Save &amp; verify">` + tc.body + "</section></body>"}
+			a, backend := admonitionProduction(t, story)
+			interiors, err := a.bind(t, t.Context(), 4, composeAdmonition)
+			if err != nil || len(interiors) != 1 || len(a.occurrences[0].args) != tc.count || backend.preflights != 1 {
+				t.Fatalf("expected one binding for %d paragraphs: %v", tc.count, err)
+			}
+			a.occurrences[0].checkCounts(t, 1, 1)
+			cfg := authoredPageConfig(t, a.run, authoredFrame{412, 60}, interiors)
+			var got []string
+			for _, page := range selectAuthoredPages(t, cfg).Pages() {
+				var text []string
+				for _, frag := range page.Page().Frames()[0].Fragments() {
+					for _, part := range frag.Paragraphs() {
+						g, ok := a.run.prepared.Input(part.Group)
+						if !ok || !part.Complete {
+							t.Fatal("expected a complete prepared paragraph")
+						}
+						text = append(text, g.Text)
+					}
+				}
+				got = append(got, strings.Join(text, "|"))
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("page texts %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

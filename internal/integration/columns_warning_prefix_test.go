@@ -10,19 +10,14 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 )
 
-// Before normalization is inspected, declare just the title of W. C
-// qualifies its location and supplies neither text nor heading style.
-func columnWarningPrefix(seen authoredObservation) (content.ParagraphPrefix, error) {
-	i, section, err := seen.warningPair()
-	if err != nil {
-		return content.ParagraphPrefix{}, err
+// This fixture has a single warning in the first slot.
+func columnWarningPrefix(t *testing.T, doc *content.Document, seen authoredObservation) content.ParagraphPrefix {
+	t.Helper()
+	prefixes, err := seen.showcasePrefixes(doc)
+	if err != nil || len(prefixes) != 1 {
+		t.Fatalf("expected one warning prefix: %v", err)
 	}
-	q, err := admonitionPrefix(seen.document, section)
-	if err != nil {
-		return content.ParagraphPrefix{}, err
-	}
-	q.Parent = seen.hosts[i].Source
-	return q, nil
+	return prefixes[0]
 }
 
 func preparePrefixedWarningColumns(t *testing.T, story authoredStory) warningColumnFixture {
@@ -37,10 +32,7 @@ func preparePrefixedWarningColumns(t *testing.T, story authoredStory) warningCol
 	}
 	spans, stops := plan.Spans(), plan.Boundaries()
 	original := doc.Groups(doc.Residual().Tree)
-	q, err := columnWarningPrefix(seen)
-	if err != nil {
-		t.Fatal(err)
-	}
+	q := columnWarningPrefix(t, doc, seen)
 	run := prepareAuthoredContent(t, doc, q)
 	run.plan = plan
 	p := run.prepared
@@ -149,10 +141,7 @@ func TestColumnsWarningPrefixFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, err := columnWarningPrefix(seen)
-	if err != nil {
-		t.Fatal(err)
-	}
+	q := columnWarningPrefix(t, doc, seen)
 	backend, calls := gentiumPreparation(t)
 	failed := &failColumnHeading{Preparer: backend, failure: errors.New("cannot prepare warning title")}
 	count := &warningPreparer{Preparer: failed}

@@ -15,9 +15,18 @@ import (
 // observed the marker and resolved the section's text style.
 func admonitionPrefix(doc content.SourceID, src content.SourceInfo) (content.ParagraphPrefix, error) {
 	name, _ := authoredAttribute(src, "data-tyse")
-	title, ok := authoredAttribute(src, "data-title")
-	if name != "admonition" || !src.HasTextStyle || !ok || strings.TrimSpace(title) == "" {
-		return content.ParagraphPrefix{}, fmt.Errorf("%s: expected a styled admonition with a title", src.Source.Path)
+	if name != "admonition" || src.Name != "section" {
+		return content.ParagraphPrefix{}, fmt.Errorf("%s: expected a section marked data-tyse=admonition", src.Source.Path)
+	}
+	title, err := showcaseAttribute(src, "data-title")
+	if err != nil {
+		return content.ParagraphPrefix{}, err
+	}
+	if strings.TrimSpace(title) == "" {
+		return content.ParagraphPrefix{}, fmt.Errorf("%s: expected a nonblank data-title", src.Source.Path)
+	}
+	if !src.HasTextStyle || src.TextStyle.WhiteSpace != "normal" {
+		return content.ParagraphPrefix{}, fmt.Errorf("%s: data-title requires a resolved style with normal white space", src.Source.Path)
 	}
 	style := src.TextStyle
 	style.Weight = 700
@@ -51,10 +60,14 @@ func TestAdmonitionPrefixTitle(t *testing.T) {
 		if err != nil || q.Text.Text != tc.title || q.Text.Style != style {
 			t.Fatalf("expected decoded title and inherited style: %v", err)
 		}
+		src.HasTextStyle = false
+		if _, err := admonitionPrefix(seen.document, src); err == nil || !strings.Contains(err.Error(), src.Source.Path) {
+			t.Fatalf("expected a located error for an unresolved heading style: %v", err)
+		}
 	}
 }
 
-func prepareAdmonition(t *testing.T, story authoredStory) (authoredRun, authoredObservation, *warningPreparer) {
+func prepareShowcases(t *testing.T, story authoredStory) (authoredRun, authoredObservation, *warningPreparer) {
 	t.Helper()
 	doc, seen, err := observeAuthored(story.name, story.html)
 	if err != nil {
@@ -64,13 +77,9 @@ func prepareAdmonition(t *testing.T, story authoredStory) (authoredRun, authored
 	if err != nil {
 		t.Fatal(err)
 	}
-	var prefixes []content.ParagraphPrefix
-	for _, src := range seen.hosts {
-		q, err := admonitionPrefix(seen.document, src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		prefixes = append(prefixes, q)
+	prefixes, err := seen.showcasePrefixes(doc)
+	if err != nil {
+		t.Fatal(err)
 	}
 	run := prepareAuthoredContent(t, doc, prefixes...)
 	run.plan = plan
@@ -80,7 +89,7 @@ func prepareAdmonition(t *testing.T, story authoredStory) (authoredRun, authored
 func TestAdmonitionPreparedPrefix(t *testing.T) {
 	story := authoredWarningStory()
 	control := retainAuthoredPages(t, ordinaryAuthoredRun(t, story), story, nil)
-	run, seen, m := prepareAdmonition(t, story)
+	run, seen, m := prepareShowcases(t, story)
 	p := run.prepared
 	body := run.doc.Groups(run.doc.Residual().Tree)
 	groups := p.Groups()

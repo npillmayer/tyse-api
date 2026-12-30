@@ -2,9 +2,15 @@
 
 Use these Go packages to supply paragraphs, compose finished boxes for a
 document or try layouts in regions you supply.
-The [TySE typesetter](../tyse/README.md) owns the command line and the job.
-To try the extensions on HTML, run [TySE's PDF examples](../tyse/examples/extensions/README.md).
-The table below shows how to implement similar features in your own Go application.
+[Run the Go showcases](internal/integration/README.md#run-the-go-showcases)
+to see an admonition, two columns and a labelled block in styled HTML.
+These policies live in integration tests. The [TySE command](../tyse/README.md#content-extensions)
+ships no content extensions.
+
+To build your own typesetter, start with the
+[independent client](internal/integration/README.md#run-the-independent-go-client).
+It uses the public API from a separate Go module.
+
 See the [design guide](doc/README.md) for the package boundaries and how
 content moves from preparation to the selected pages.
 
@@ -14,7 +20,7 @@ content moves from preparation to the selected pages.
 | Insert a finished chart between HTML paragraphs | [`content.LoadOptions.ResolveBox`](../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs) | [Bookshop example](internal/integration/paint_custom_document_test.go) and [rendered page](compose/testdata/proof/custom-document.svg) |
 | Reflow a warning that stays together | [`Container.DocumentBlock`](compose/README.md#reflow-a-warning-in-a-document) | [Runnable example](compose/document_example_test.go) and [side-by-side proof](compose/testdata/proof/responsive-document.svg) |
 | Arrange a marked HTML block's children at each candidate frame width | [`Container.BindInterior`](compose/README.md#arrange-authored-blocks-during-page-search) | [Two hosts, two gaps and a narrower second page](internal/integration/columns_document_example_test.go) |
-| Decide whether a label fits beside its description | [Measure both prepared blocks](compose/README.md#arrange-a-label-and-description) | [Integration test](internal/integration/labelled_example_test.go) and [TySE walkthrough](../tyse/examples/extensions/README.md#compare-two-labels) |
+| Decide whether a label fits beside its description | [Measure both prepared blocks](compose/README.md#arrange-a-label-and-description) | [Integration test](internal/integration/labelled_example_test.go) and [HTML input](internal/integration/testdata/showcases/labelled.html) |
 | Place a warning with a generated heading in one column | [`Execution.ProduceSequenceChild` and `Container.BindInterior`](compose/README.md#use-the-whole-warning-in-a-column) | [One producer, one panel and two pages](internal/integration/columns_warning_example_test.go) |
 | Keep the first two paragraphs of an existing HTML warning together | [`Execution.ProduceInterior`](compose/README.md#return-the-authored-paragraphs) | [Runnable example](compose/sequence_example_test.go) and [measured page breaks](internal/integration/authored_keep_pages_test.go) |
 | Add a heading to an existing HTML warning and keep it with the first paragraph | [`PrepareWithPrefixes` and `ProduceInterior`](compose/README.md#keep-a-prepared-heading-with-the-first-paragraph) | [Runnable example](compose/admonition_example_test.go) and [three frames at two final widths](internal/integration/admonition_delivery_test.go) |

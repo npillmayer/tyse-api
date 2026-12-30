@@ -1,5 +1,8 @@
 # Integrating Go extensions into TySE
 
+**Historical record.** The command examples and TySE source paths below
+predate the removal of the showcases. See the [current integration guide](../doc/EXTENSION-INTEGRATION.md).
+
 **Stages B1 and C1–C3 · Design and implementation.** An author marks an HTML
 element as an extension call. TySE supplies the participating children
 as prepared `compose.Content` values. A producer groups the material

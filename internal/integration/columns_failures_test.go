@@ -3,7 +3,9 @@ package integration_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/npillmayer/css-box-layout/layout"
@@ -207,4 +209,75 @@ func checkColumnsWorkLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.sources.checkEqualRow(t, row, 412, 12, controls)
+}
+
+// Fail one original paragraph through the real scoped service. The other
+// paragraph and all earlier phases use the ordinary typography adapter.
+type pairFailureFitter struct {
+	content.GroupFitter
+	group                 content.Box
+	measureErr, layoutErr error
+}
+
+func (b pairFailureFitter) MeasureGroup(ctx context.Context, h content.GroupHandle, q content.InlineMeasureRequest) (layout.IntrinsicWidths, error) {
+	if q.Group == b.group && b.measureErr != nil {
+		return layout.IntrinsicWidths{}, b.measureErr
+	}
+	return b.GroupFitter.MeasureGroup(ctx, h, q)
+}
+
+func (b pairFailureFitter) FitGroup(ctx context.Context, h content.GroupHandle, q content.GroupFitRequest, yield func(layout.ParagraphAlternative) bool) (layout.FitEnumeration, error) {
+	if q.Group == b.group && b.layoutErr != nil {
+		return layout.FitFailed, b.layoutErr
+	}
+	return b.GroupFitter.FitGroup(ctx, h, q, yield)
+}
+
+func TestColumnsEqualChildErrors(t *testing.T) {
+	f := prepareColumns(t)
+	checkPairChildErrors(t, f, f.declare(t, TwoColumns{Gap: 12}), "column", false)
+}
+
+// Both policies measure at the containing width. Only the labelled block
+// needs another pair of measurements to choose its layout.
+func checkPairChildErrors(t *testing.T, f columnsFixture, pair arrangement, childName string, measuresDuringLayout bool) {
+	t.Helper()
+	e := f.open(t, pair)
+	container := pair.binding.Container
+	q := layout.ContainerRequest{Width: 360}
+	cause := errors.New("interrupted typography")
+	backend := f.fitter.GroupFitter
+	for i, child := range f.groups {
+		check := func(op string, err error) {
+			t.Helper()
+			checkColumnFailure(t, pair, err, cause)
+			if !strings.Contains(err.Error(), fmt.Sprintf("%s %s %d", op, childName, i)) {
+				t.Fatalf("missing operation or child slot: %v", err)
+			}
+		}
+		f.fitter.GroupFitter = pairFailureFitter{GroupFitter: backend, group: child.Group, measureErr: cause}
+		bounds, err := e.Intrinsic(t.Context(), container, q)
+		if bounds != (layout.IntrinsicWidths{}) {
+			t.Fatal("failed measurement returned widths", bounds)
+		}
+		check("measure", err)
+		if measuresDuringLayout {
+			box, err := e.Compose(t.Context(), container, q)
+			if box.Valid() {
+				t.Fatal("failed measurement published a box")
+			}
+			check("measure", err)
+		}
+
+		f.fitter.GroupFitter = pairFailureFitter{GroupFitter: backend, group: child.Group, layoutErr: cause}
+		box, err := e.Compose(t.Context(), container, q)
+		if box.Valid() {
+			t.Fatal("failed layout published a box")
+		}
+		check("lay out", err)
+	}
+	f.fitter.GroupFitter = backend
+	if box, err := e.Compose(t.Context(), container, q); err != nil || !box.Valid() {
+		t.Fatalf("retry with original arguments: %v", err)
+	}
 }

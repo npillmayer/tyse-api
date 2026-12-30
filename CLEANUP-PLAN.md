@@ -1,6 +1,7 @@
 # Consolidate the TySE Go API
 
-**Status.** All six steps complete. See the [final results](#final-results)
+**Historical plan.** All six steps complete. The [showcase migration](SHOWCASE-PLAN.md)
+supersedes the original TySE examples. See the [final results](#final-results)
 for the behaviour changes and verification. The [package guides](README.md)
 and [design index](doc/README.md) can be read independently of this plan.
 

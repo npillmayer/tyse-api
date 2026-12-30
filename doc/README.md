@@ -16,7 +16,7 @@ For the application as a whole, see [TySE's design](../../tyse/doc/DESIGN.md).
 | What can I still lay out at a new width? | [Content and boxes](CONTENT-AND-BOXES.md) distinguishes prepared inputs, extracted children, declarations and finished geometry. | [Fill a paragraph and inspect its remainder](../compose/example_test.go) |
 | What can a callback use and return? | [Execution](EXECUTION.md) describes bindings, service lifetimes, failure and rollback. | [Pass through a fixed box or generate a label](../compose/hook_example_test.go) |
 | Why does a page end here? | [Fragmentation](FRAGMENTATION.md) traces legal breaks, alternatives, scoring, retries and acceptance. | [Compare a kept warning with ordinary HTML](../internal/integration/authored_keep_pages_test.go) |
-| How does a marker reach the selected PDF? | [Extension integration](EXTENSION-INTEGRATION.md) follows the compiled TySE extensions through a job. | [Run the HTML examples](../../tyse/examples/extensions/README.md) |
+| How does a marker reach the selected page? | [Extension integration](EXTENSION-INTEGRATION.md) follows three Go showcases through preparation and delivery. | [Run the showcases](../internal/integration/README.md#run-the-go-showcases) |
 
 ## Follow one decision
 

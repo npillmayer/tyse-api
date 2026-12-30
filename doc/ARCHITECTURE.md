@@ -74,23 +74,23 @@ requirements in [go.mod](../go.mod).
 ## TySE application dependencies
 
 The [command](../../tyse/cmd/tyse/README.md) reaches the renderer through
-the CLI. Two application packages separate extension policy from job
-coordination.
+the CLI. TySE maintainers own the [official list](../../tyse/internal/extensions/definitions.go).
+It is empty. The renderer handles `data-tyse` as an ordinary HTML attribute.
 
 - [`tyse/internal/extensions`](../../tyse/internal/extensions/README.md)
-  imports only `tyse-api/compose`, `pagelayout/content` and
-  `css-box-layout/layout` outside the standard library. It resolves
-  names, validates arguments and constructs producers and formatters.
+  handles selection, declaration and binding for a job. TySE tests
+  supply private callbacks to check this path.
 - [`tyse/internal/typeset`](../../tyse/internal/typeset/README.md) connects
-  those declarations to the template catalog, typography backend,
+  the template catalog and typography backend to
   [pagination](../../tyse/internal/typeset/pagination.go) and
   [PDF delivery](../../tyse/internal/typeset/render.go). Its document
   path uses the paginator's own registers. The command has no dependency
   on `tyse-api/flow`.
 
-The [integration chapter](EXTENSION-INTEGRATION.md) follows a job across
-that boundary. Adding another arrangement can use the same formatter
-interface as long as it can return one complete interior per trial.
+The [showcases](EXTENSION-INTEGRATION.md) live in `tyse-api/internal/integration`
+tests. The [standalone client](../internal/integration/README.md#run-the-independent-go-client)
+builds a separate typesetter with its own markup, layout policies and page
+choices. It imports the public API and layout engines directly.
 
 ## PDF adapter boundary
 

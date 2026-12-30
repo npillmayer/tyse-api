@@ -18,14 +18,15 @@
 <!-- extensions -->
 <g id="node2" class="node">
 <title>extensions</title>
-<path fill="#fff4d9" stroke="#c79535" stroke-width="1.2" d="M172.6,-316.1C172.6,-316.1 34,-316.1 34,-316.1 28,-316.1 22,-310.1 22,-304.1 22,-304.1 22,-292.1 22,-292.1 22,-286.1 28,-280.1 34,-280.1 34,-280.1 172.6,-280.1 172.6,-280.1 178.6,-280.1 184.6,-286.1 184.6,-292.1 184.6,-292.1 184.6,-304.1 184.6,-304.1 184.6,-310.1 178.6,-316.1 172.6,-316.1"/>
-<text xml:space="preserve" text-anchor="middle" x="103.3" y="-292.5" font-family="Helvetica,sans-Serif" font-size="13.00" fill="#172d47">tyse/internal/extensions</text>
+<path fill="#fff4d9" stroke="#c79535" stroke-width="1.2" d="M172.6,-318.8C172.6,-318.8 34,-318.8 34,-318.8 28,-318.8 22,-312.8 22,-306.8 22,-306.8 22,-289.4 22,-289.4 22,-283.4 28,-277.4 34,-277.4 34,-277.4 172.6,-277.4 172.6,-277.4 178.6,-277.4 184.6,-283.4 184.6,-289.4 184.6,-289.4 184.6,-306.8 184.6,-306.8 184.6,-312.8 178.6,-318.8 172.6,-318.8"/>
+<text xml:space="preserve" text-anchor="middle" x="103.3" y="-299.25" font-family="Helvetica,sans-Serif" font-size="13.00" fill="#172d47">tyse/internal/extensions</text>
+<text xml:space="preserve" text-anchor="middle" x="103.3" y="-285.75" font-family="Helvetica,sans-Serif" font-size="13.00" fill="#172d47">No shipped definitions</text>
 </g>
 <!-- job&#45;&gt;extensions -->
 <g id="edge1" class="edge">
 <title>job&#45;&gt;extensions</title>
-<path fill="none" stroke="#617c99" stroke-width="1.2" d="M212.08,-350.29C192.69,-341.16 168.82,-329.93 148.39,-320.32"/>
-<polygon fill="#617c99" stroke="#617c99" stroke-width="1.2" points="149.68,-318.14 142.1,-317.35 147.54,-322.7 149.68,-318.14"/>
+<path fill="none" stroke="#617c99" stroke-width="1.2" d="M212.08,-350.29C194.56,-342.04 173.39,-332.08 154.39,-323.14"/>
+<polygon fill="#617c99" stroke="#617c99" stroke-width="1.2" points="155.64,-320.94 148.05,-320.16 153.49,-325.5 155.64,-320.94"/>
 </g>
 <!-- prep -->
 <g id="node5" class="node">
@@ -74,8 +75,8 @@
 <!-- extensions&#45;&gt;compose -->
 <g id="edge5" class="edge">
 <title>extensions&#45;&gt;compose</title>
-<path fill="none" stroke="#617c99" stroke-width="1.2" d="M98.31,-279.73C91.4,-255.62 78.84,-211.84 70.79,-183.8"/>
-<polygon fill="#617c99" stroke="#617c99" stroke-width="1.2" points="73.26,-183.26 68.85,-177.04 68.41,-184.65 73.26,-183.26"/>
+<path fill="none" stroke="#617c99" stroke-width="1.2" d="M97.48,-276.83C90.4,-252.14 78.42,-210.38 70.69,-183.44"/>
+<polygon fill="#617c99" stroke="#617c99" stroke-width="1.2" points="73.15,-182.89 68.74,-176.66 68.31,-184.28 73.15,-182.89"/>
 </g>
 <!-- content -->
 <g id="node7" class="node">

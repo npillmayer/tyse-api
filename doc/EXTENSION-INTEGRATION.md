@@ -1,26 +1,28 @@
 # Extension integration
 
-TySE turns a marked HTML element into one call with styled arguments.
-A producer groups prepared content in reading order. A formatter decides
-how whole children occupy a given width. Neither chooses a page. A
-warning can use both operations when it is a direct child of a panel.
+A Go client can turn a marked HTML element into one call with styled
+arguments. A producer groups prepared content in reading order. A
+formatter decides how whole children occupy a given width. Page search
+chooses where they fit.
 
-The [application examples](../../tyse/examples/extensions/README.md)
-show how to render the same input with different selections. The
-[Go examples](../compose/README.md#run-a-go-example) exercise the API
-independently of TySE's marker vocabulary.
+[Run the three showcases](../internal/integration/README.md#run-the-go-showcases)
+to follow these decisions from [HTML](../internal/integration/testdata/showcases/README.md)
+to selected pages. All three live in `tyse-api/internal/integration`
+tests. The [TySE command](../../tyse/README.md#content-extensions)
+ships no content extensions and treats these attributes as ordinary HTML.
 
-## Selection and application policy
+## Application policy
 
-[Compiled definitions](../../tyse/internal/extensions/definitions.go)
-associate each name with its kind, argument rule, permitted direct
-producer child and implementation. A job selects exact names with
-repeatable `--extension` options or the Go application's
-[`typeset.Options.Extensions`](../../tyse/internal/typeset/README.md#select-inputs).
-The definition determines how to interpret an occurrence. Its parameters,
-prepared arguments and capability belong to that occurrence.
+An application chooses how to discover calls, validate inputs and
+associate each occurrence with a callback. The [independent Go client](../internal/integration/README.md#run-the-independent-go-client)
+builds a typesetter using a different attribute, a three-block layout and
+a keep without a heading. The public API requires no marker vocabulary.
 
-| Selected name | Required host and arguments | Application decision |
+The [showcase declarations](../internal/integration/showcase_declarations_test.go)
+use `data-tyse` on participating main-flow elements. Each occurrence has
+its own source identity, prepared arguments and capability.
+
+| Marker | Required host and arguments | Application decision |
 | --- | --- | --- |
 | `admonition` | A `section` with a nonblank `data-title` and one or more participating direct `p` blocks | Generate a bold heading and keep it with all of the first paragraph. |
 | `columns` | A `div` with two direct blocks and `data-gap`. Each slot accepts an ordinary `div` or a marked admonition. | Use two equal tracks in a single row. |
@@ -28,41 +30,24 @@ prepared arguments and capability belong to that occurrence.
 
 The gap is unsigned decimal digits in whole CSS pixels, including zero,
 exactly representable as a `float32`. Each occurrence has its own gap.
-The [declaration checks](../../tyse/internal/extensions/declarations.go)
+The [prefix checks](../internal/integration/admonition_prefix_test.go)
 also require a resolved style with normal white space for the heading.
-
-With no selection, markers are inert. Once any name is selected, every
-observed `data-tyse` marker must name an enabled definition. Order is
-immaterial. A selected definition may be unused. Blank, padded, repeated,
-unknown or comma-separated options fail before file access (CLI exit 2).
-A disabled marker, bad arguments or unsupported placement is a document
-error (exit 1). A warning in a column needs both names enabled.
-
-### Go API and TySE combinations
-
-| Question | Go client | TySE |
-| --- | --- | --- |
-| How are calls discovered? | The host supplies declarations and callbacks. No particular HTML attribute is required. | The job observes `data-tyse` and resolves it against the compiled selection. |
-| Which groups can a producer keep? | A checked ordered sequence can group consecutive supplied blocks and include a prepared prefix. | The admonition keeps its prepared heading with P1. |
-| Which arrangements are available? | A formatter can choose its own arrangement within the [complete-child contract](EXECUTION.md#formatter-trials). | Equal columns and measured labelled blocks. |
-| Can a sequence be an arrangement child? | A whole checked sequence can occupy its original direct slot. Authored arrangements cannot contain another arrangement. | Only an admonition directly inside columns. Labelled blocks cannot contain or be inside another call. |
-| Who supplies empty-host material or custom queues? | The host can bind fixed, responsive or structured content, or run `BlockFlow` independently. | The three compiled definitions use authored children in the document. |
 
 ## From marker to prepared arguments
 
-The [loader](../../tyse/internal/extensions/markers.go) observes markers
-during `ResolveBox` without claiming a replacement. It preserves any
-existing resolver. Routing, suppression and the repaired HTML tree
-determine which source elements participate. Templates, inert content
-and material routed out of the main flow supply no calls.
+The [observer](../internal/integration/authored_arguments_test.go)
+records markers during `ResolveBox` and declines replacement so the loader
+retains the original children. Routing, suppression and the repaired HTML
+tree determine which elements participate. An unknown marker or unsupported
+nesting fails [declaration](../internal/integration/showcase_declarations_test.go).
 
 The application plans the document, validates occurrences and declares
-any headings **before** shaping. The [renderer](../../tyse/internal/typeset/pagination.go)
+any headings **before** shaping. The [example client](../internal/integration/admonition_prefix_test.go)
 calls `content.PrepareWithPrefixes` with the document, backend and the
 complete set of prefixes. The document session now owns the prepared
 headings and body paragraphs together.
 
-[Argument extraction](../../tyse/internal/extensions/arguments.go)
+[Argument extraction](../internal/integration/wrapped_article_test.go)
 follows the prepared residual root through ordinary static blocks.
 Every step must correspond to one direct normalised block. A host may
 sit under `main` and `article`. Their CSS edges reduce its offer. The
@@ -80,7 +65,7 @@ and [the supported host path](../../pagelayout/content/README.md#bind-an-authore
 
 ## The admonition
 
-This section comes from [TySE's catalogue example](../../tyse/examples/extensions/admonition.html).
+This section comes from [the catalogue example](../internal/integration/testdata/showcases/admonition.html).
 
 ```html
 <section class="warning" data-tyse="admonition" data-title="Before you begin">
@@ -96,8 +81,9 @@ leaves `Parent` zero, even inside an article. The application passes the
 two original paragraphs to the producer. The prepared heading is
 available separately through the request services.
 
-During `Execution.ProduceInterior`, the [compiled producer](../../tyse/internal/extensions/admonition.go)
-uses the following callback. The imports are `fmt` and
+During `Execution.ProduceInterior`, the [example producer](../internal/integration/admonition_sequence_test.go)
+groups a prepared heading with the first paragraph. The following
+version uses `fmt`, `slices` and
 `github.com/npillmayer/tyse-api/compose`.
 
 ```go
@@ -118,10 +104,9 @@ func composeAdmonition(r compose.ProduceRequest) (compose.Content, error) {
 	if err != nil {
 		return compose.Content{}, err
 	}
-	// The request owns its slice. Replace just the first handle with the
-	// kept pair, leaving the authored blocks and their styles untouched.
-	r.Inputs[0] = opening
-	return s.Sequence(r.Inputs...)
+	parts := slices.Clone(r.Inputs)
+	parts[0] = opening
+	return s.Sequence(parts...)
 }
 ```
 
@@ -138,7 +123,7 @@ the same binding continues inside P2 at two different frame widths.
 
 ## Columns
 
-The [compiled formatter](../../tyse/internal/extensions/columns.go)
+The [equal-track formatter](../internal/integration/columns_formatter_test.go)
 subtracts the gap G from the content width W, then offers each child
 `(W − G) / 2` CSS pixels. Both tracks must be positive.
 The children align at the top. The taller child determines the row
@@ -158,7 +143,7 @@ shows the consequences of supplying either formatter.
 
 ## A warning in a column
 
-The [combined HTML example](../../tyse/examples/extensions/combined.html)
+The [combined HTML example](../internal/integration/testdata/showcases/combined.html)
 puts the marked section directly inside the columns host. An unmarked
 `div` between the panel and the warning would make the warning a
 grandchild. It could no longer occupy the required slot.
@@ -167,7 +152,7 @@ grandchild. It could no longer occupy the required slot.
    panel source. This field records the panel's claim to the child.
    The ordinary HTML parent remains a separate source fact.
 2. Extract the section from the whole panel and the paragraphs from
-   that exact section. [Production](../../tyse/internal/extensions/production.go)
+   that exact section. [Production](../internal/integration/columns_warning_example_test.go)
    calls `ProduceSequenceChild` with the same admonition callback.
 3. Put the **whole checked child** back in its original argument slot.
    Pass both arguments to `NewContainer` and call `BindInterior` with
@@ -204,7 +189,7 @@ heading and P1, inside P2 or between the two columns.
 
 ## Labelled blocks
 
-The [labelled formatter](../../tyse/internal/extensions/labelled.go)
+The [labelled formatter](../internal/integration/labelled_formatter_test.go)
 measures both children at the resolved content width on every offer.
 It chooses a row if both conditions hold.
 
@@ -232,8 +217,8 @@ At 220 px, changing weight alone moves the label across the one-third
 threshold. At 540 × 58 px the long-label row needs 58.59375 px and
 defers. A 360 × 100 px retry fits the 99.890625 px stack. Compare
 [the independent policy tests](../internal/integration/labelled_policy_test.go),
-[TySE controls](../../tyse/internal/typeset/extension_labelled_controls_test.go)
-and the [rendered example instructions](../../tyse/examples/extensions/README.md#compare-two-labels).
+[width trials](../internal/integration/labelled_trials_test.go)
+and [document tests](../internal/integration/labelled_document_test.go).
 Different fonts or CSS edges can change the decision.
 
 ## Binding, page search and delivery
@@ -242,13 +227,10 @@ Different fonts or CSS edges can change the decision.
 
 [Graphviz source](diagrams/binding-lifetime.dot)
 
-TySE stages every producer result before constructing the formatters.
-[Binding](../../tyse/internal/extensions/binding.go) creates a distinct
-container and callback per occurrence. A failure discards the batch.
-Ordinary ancestors can be shared, but bound subtrees must be disjoint.
-A [mixed article](../internal/integration/wrapped_article_layout_test.go)
-can therefore contain standalone warnings and panels with their own
-warning children.
+In a [mixed article](../internal/integration/wrapped_article_layout_test.go),
+the client binds standalone warnings alongside panels with their own
+warning children. Ordinary ancestors can be shared. The bound subtrees
+must be disjoint.
 
 The renderer installs the complete set of `PaginationConfig.Interiors`
 and supplies the formatter execution through `Containers`. The document
@@ -259,16 +241,15 @@ Only selected placements activate owning source events. See the
 [stop checks](../../pagelayout/page_arrangement_stops_test.go) and
 [anchor checks](../../pagelayout/page_arrangement_anchors_test.go).
 
-The renderer requires complete pagination and successful closure of
-the bindings and session before delivery. It sends selected span
-sequences to `Shipout` and [paints the frozen pages](../../tyse/internal/typeset/render.go)
-with the borrowed fonts still available. Replay performs no preparation,
-production or formatting. [Delivery tests](../internal/integration/columns_warning_delivery_test.go)
-check the retained occurrences and source coverage.
+The [delivery tests](../internal/integration/columns_warning_delivery_test.go)
+close the bindings and session and inspect the frozen pages. Replay
+retains the selected occurrences and source coverage without further
+preparation, production or formatting.
 
-A trial failure can be traced through the capability to its marker's
-source path. [TySE diagnostics](../../tyse/internal/extensions/README.md#find-a-failing-call)
-retain the underlying cause. [Job isolation tests](../../tyse/internal/typeset/extension_isolation_test.go)
-check that a failed or concurrent job cannot alter another job's selection.
+TySE separately checks [error locations](../../tyse/internal/extensions/errors.go),
+[job isolation](../../tyse/internal/typeset/probe_isolation_test.go)
+and [PDF publication](../../tyse/internal/typeset/probe_pdf_test.go)
+with private test callbacks. Its [renderer](../../tyse/internal/typeset/render.go)
+requires complete pagination and successful cleanup before delivery.
 
 [Design index](README.md) · [Execution](EXECUTION.md) · [PDF delivery](ARCHITECTURE.md#pdf-adapter-boundary)

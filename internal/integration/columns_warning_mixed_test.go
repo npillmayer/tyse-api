@@ -22,11 +22,7 @@ func mixedWarnings(t *testing.T) (authoredProduction, warningColumnFixture) {
 	}
 	first, pair := seen, seen
 	first.hosts, pair.hosts = seen.hosts[:1], seen.hosts[1:]
-	a, err := admonitionPrefix(first.document, first.hosts[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := columnWarningPrefix(pair)
+	prefixes, err := seen.showcasePrefixes(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +30,7 @@ func mixedWarnings(t *testing.T) (authoredProduction, warningColumnFixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := prepareAuthoredContent(t, doc, a, b)
+	run := prepareAuthoredContent(t, doc, prefixes...)
 	run.plan = plan
 	single, err := newAuthoredProduction(run, first)
 	if err != nil {

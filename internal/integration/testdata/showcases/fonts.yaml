@@ -1,0 +1,5 @@
+# Copy this file beside the two static TrueType faces.
+default: regular.ttf
+rules:
+  - weight: 700
+    path: bold.ttf

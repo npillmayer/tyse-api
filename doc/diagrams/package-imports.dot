@@ -8,7 +8,7 @@ digraph PackageImports {
     // Each edge is a selected direct production import.
     node [color="#c79535", fillcolor="#fff4d9"]
     job [label="tyse/internal/typeset"]
-    extensions [label="tyse/internal/extensions"]
+    extensions [label="tyse/internal/extensions\nNo shipped definitions"]
     node [color="#4d9d89", fillcolor="#e2f5ee"]
     compose [label="tyse-api/compose"]
     flow [label="tyse-api/flow"]

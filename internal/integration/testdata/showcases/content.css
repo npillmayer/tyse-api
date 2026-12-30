@@ -1,0 +1,8 @@
+body { margin:0; font-size:20px; color:#203e44; hyphens:none; }
+p { margin:0; }
+.series { color:#32685f; font-size:14px; font-weight:700; }
+h1 { margin:4px 0 24px; font-weight:400; font-size:38px; }
+.warning { padding:16px; border:1px solid #bc812c; background-color:#fff1cf; color:#623508; }
+.card { padding:16px; border:1px solid #86ada4; background-color:#e4f1eb; }
+.label { color:#20554d; font-weight:700; font-size:16px; margin-bottom:8px; }
+.next { margin-top:22px; color:#32685f; font-size:18px; }

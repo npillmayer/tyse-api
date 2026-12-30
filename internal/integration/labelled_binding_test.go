@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/npillmayer/css-box-layout/layout"
+	"github.com/npillmayer/pagelayout/content"
 	"github.com/npillmayer/tyse-api/compose"
 )
 
@@ -16,14 +17,18 @@ var (
 	errLabelledChildren = errors.New("labelled block requires two direct div blocks")
 )
 
+func labelledGap(src content.SourceInfo) (float32, error) {
+	name, _ := authoredAttribute(src, "data-tyse")
+	if src.Name != "div" || name != "labelled" {
+		return 0, fmt.Errorf("%s: %w", src.Source.Path, errLabelledMarker)
+	}
+	return blockGap(src)
+}
+
 // Keep the exact handles for comparison with direct trials. Extracting from
 // the same host again would issue new scopes for those original blocks.
 func declareLabelled(h authoredHost) (arrangement, []compose.Content, error) {
-	name, _ := authoredAttribute(h.src, "data-tyse")
-	if h.src.Name != "div" || name != "labelled" {
-		return arrangement{}, nil, fmt.Errorf("%s: %w", h.src.Source.Path, errLabelledMarker)
-	}
-	gap, err := blockGap(h.src)
+	gap, err := labelledGap(h.src)
 	if err != nil {
 		return arrangement{}, nil, err
 	}

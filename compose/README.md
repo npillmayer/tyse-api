@@ -8,8 +8,8 @@ in `Rest()`.
 [Choose an entry point](#choose-how-content-enters-the-layout) or go to
 [preparation](#preparation), [measurement and fitting](#measurement-and-fitting),
 [callbacks](#scoped-producers-and-formatters), [document bindings](#document-bindings)
-or [custom flow](#custom-block-flow). To run extensions on HTML with
-TySE, see the [typesetter examples](../../tyse/examples/extensions/README.md).
+or [custom flow](#custom-block-flow). [Run the Go showcases](../internal/integration/README.md#run-the-go-showcases)
+to see how a client binds callbacks to HTML.
 For the distinction between prepared material and finished geometry,
 see [Content and boxes](../doc/CONTENT-AND-BOXES.md).
 
@@ -353,8 +353,8 @@ height falls just short of the required 58.59375 px. Retry with
 | `TwoColumns` | Two 130 px tracks | 117.1875 px |
 | `AdaptiveColumns` | Two full-width blocks stacked below the 320 px threshold | 99.890625 px |
 
-[TySE's `--extension columns`](../../tyse/internal/extensions/README.md#columns)
-always uses equal tracks. The adaptive policy is an example for Go clients.
+The [Go client](../internal/integration/columns_formatter_test.go) chooses
+which formatter to bind. Both can work with the same prepared children.
 
 ### Arrange a label and description
 
@@ -368,7 +368,7 @@ In [`TestLabelledExample`](../internal/integration/labelled_example_test.go),
 at 360 px the bold label “Requires” fits beside its description while
 “Operating system” goes above it. A 540 × 58 px trial defers the whole
 long-label row. At 360 × 100 px the stack fits. See also
-[the TySE walkthrough](../../tyse/examples/extensions/README.md#compare-two-labels).
+[the measured cases](../doc/EXTENSION-INTEGRATION.md#labelled-blocks).
 
 ## Document bindings
 
@@ -382,8 +382,8 @@ and its position in reading order. Deliver the selected sequence with
 
 1. Observe marked elements in `content.LoadOptions.ResolveBox` and return
    `layout.Box{}, false, nil` to leave the markup intact. Your application
-   chooses the markers. See [TySE's rules](../../tyse/internal/extensions/README.md#mark-a-block)
-   for `data-tyse`.
+   chooses the markers. The [example client](../internal/integration/showcase_declarations_test.go)
+   uses `data-tyse`, checks each host and rejects unsupported nesting.
 2. Plan the document. Declare any [headings](#keep-a-prepared-heading-with-the-first-paragraph)
    before preparation. Prepare once and start at the residual root.
 3. Follow `Content.Items()` and `Item.Content()` to the whole host.
@@ -444,9 +444,10 @@ one session.
 
 Give the producer only the original paragraph blocks. Add
 `Prefix() (compose.Content, error)` to the callback's service assertion.
-Retrieve the prepared heading and keep it with at least the first block.
-The example's `s` is the checked service and `r` is the request for three
-paragraphs.
+Check that the request has [at least one paragraph](../internal/integration/admonition_sequence_test.go).
+Retrieve the prepared heading from the checked service `s` and keep it
+with the first block. The callback owns its copy of `r.Inputs`, so it
+can replace just the first entry and leave later paragraphs free to break.
 
 ```go
 h, err := s.Prefix()
@@ -457,7 +458,8 @@ opening, err := s.Keep(h, r.Inputs[0])
 if err != nil {
 	return compose.Content{}, err
 }
-return s.Sequence(opening, r.Inputs[1], r.Inputs[2])
+r.Inputs[0] = opening
+return s.Sequence(r.Inputs...)
 ```
 
 Reuse the same binding for both searches. The example counts lines
@@ -505,9 +507,9 @@ ordinal 3. The original warning remains available for a whole layout.
 
 ### Use the whole warning in a column
 
-Pass the **whole** produced warning in its original slot alongside the
-other child. Bind just the enclosing panel. The formatter lays out both
-children completely at each offered width.
+Produce each warning once, in [either or both slots](../internal/integration/columns_warning_slots_test.go).
+Pass the **whole** result in its original slot. Bind just the enclosing
+panel. The formatter lays out both children completely at each offered width.
 
 ![A prepared heading and the warning's paragraphs form one child. Its sibling takes the second slot. Only the enclosing panel gets a document binding.](../doc/diagrams/warning-in-columns.svg)
 

@@ -3,6 +3,7 @@ package integration_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/npillmayer/css-box-layout/layout"
@@ -194,4 +195,169 @@ func (a wrappedArticle) readPage(t *testing.T, page *pagelayout.Page, ref warnin
 		t.Fatalf("got %d of %d paragraphs: %v", len(out.parts), len(order), err)
 	}
 	return out
+}
+
+// An opening that needs 152.1875 px must move intact past a 152 px
+// frame. All three continuations resume inside the same paragraph.
+func TestWrappedAdmonitionContinuation(t *testing.T) {
+	html := authoredPrefix + `<main style="padding:8px;border:2px solid #264653">
+<article style="padding:7px;border:1px solid #40736b;background-color:#eef6f5">
+<h1 style="margin:0;font-size:20px;font-weight:400">Installing the application</h1>
+<p>Check the following before you begin.</p>` + authoredWarningSection + `
+<p>Continue when the copy is complete.</p></article>
+<article style="padding:7px;border:1px solid #40736b;background-color:#eef6f5">
+<h1 style="margin:0;font-size:20px;font-weight:400">After installation</h1>
+<p>Open the new catalogue.</p></article></main></body>`
+	// Author the heading as a real paragraph in an independent tall frame.
+	plain := strings.Replace(html, "<p>Save", `<p style="font-weight:700">Warning</p><p>Save`, 1)
+	doc, err := content.Load(strings.NewReader(plain), content.LoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := prepareAuthored(t, doc)
+	tall := loadColumnSheetsAtSize(t, 900, 720, columnReceiver("sheet", 468, 670))
+	reference := selectAuthoredPages(t, control.paginationConfig(tall, nil))
+	control.seal(t)
+	if len(reference.Pages()) != 1 {
+		t.Fatal("expected a single authored page")
+	}
+	_, want := installationGlyphs(t, reference.Pages()[0].Page())
+	if len(want) != 342 {
+		t.Fatalf("authored control has %d glyphs", len(want))
+	}
+
+	run, seen, _ := prepareShowcases(t, authoredStory{name: "installation.html", html: html})
+	root, err := compose.NewContent(run.prepared, run.doc.Residual().Root)
+	if err != nil || len(seen.hosts) != 1 {
+		t.Fatalf("expected one warning: %v", err)
+	}
+	article := wrappedBlock(t, wrappedBlock(t, root, 0), 0)
+	host := authoredHost{seen.hosts[0], wrappedBlock(t, article, 2), run.prepared}
+	args, err := host.arguments()
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, err := newAuthoredProducer(host, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := authoredProduction{run, []authoredProducer{call}}
+	interiors, err := a.bind(t, t.Context(), 4, composeAdmonition)
+	if err != nil || len(interiors) != 1 {
+		t.Fatalf("warning binding: %v", err)
+	}
+	info, _ := host.block.Info()
+	groups := run.doc.Groups(run.doc.Residual().Tree)
+	sources := authoredHostSources(t, run, info.Root.SourceIdentity(), groups, []string{"title", "intro", "P1", "P2", "P3", "after", "title2", "end"})
+	heading := checkAdmonitionHeading(t, run.prepared, host)
+	sources.groups[heading.Group.SourceIdentity()] = authoredPageGroup{"H", heading}
+
+	short := layout.Rect{X: 13, Y: 23, W: 468, H: 211}
+	wide := []string{"last entries against the original catalogue before", "you install the update."}
+	narrow := []string{"last entries against the original", "catalogue before you install the", "update."}
+	trials := []struct {
+		name     string
+		frames   []layout.Rect
+		counts   []int
+		lines    []string
+		selected *pagelayout.Sequence
+	}{
+		{"repeated", []layout.Rect{short}, []int{179, 143, 20}, wide, nil},
+		{"narrow", []layout.Rect{short, {X: 13, Y: 241, W: 332, H: 460}}, []int{342}, narrow, nil},
+		{"deferred", []layout.Rect{{X: 13, Y: 23, W: 468, H: 152}, {X: 13, Y: 182, W: 468, H: 135}, {X: 13, Y: 325, W: 332, H: 380}}, []int{342}, narrow, nil},
+	}
+	for i, tc := range trials {
+		catalog := loadColumnSheetsAtSize(t, 900, 720, columnSheet{"sheet", tc.frames})
+		trials[i].selected = selectAuthoredPages(t, run.paginationConfig(catalog, interiors))
+	}
+	a.occurrences[0].checkCounts(t, 1, 1)
+	run.seal(t)
+	for _, tc := range trials {
+		t.Run(tc.name, func(t *testing.T) {
+			ends := make(map[layout.BoxSourceRef]layout.ParagraphPosition)
+			var cuts []authoredPart
+			var counts []int
+			var got []authoredGlyph
+			last := tc.frames[len(tc.frames)-1]
+			d := quiet()
+			d.Page = func(template.PageInfo) error { return nil }
+			d.Frame = func(template.FrameInfo) error { return nil }
+			report, err := tc.selected.Shipout(t.Context(), func(page *pagelayout.Page) error {
+				draws, glyphs := installationGlyphs(t, page)
+				got = append(got, glyphs...)
+				i, n := 0, 0
+				err := paint.WalkPage(t.Context(), page, d, func(p paint.Paragraph, _ func(content.Box) error) error {
+					part, group := sources.readParagraph(t, p, ends)
+					if i >= len(draws) {
+						t.Fatal("missing glyph submission")
+					}
+					if part.role == "H" {
+						top := float32(23 + 18 + 17 + 2*authoredLineHeight)
+						if tc.name == "deferred" {
+							top = 182 + 17
+						}
+						if n != 56 || part.x != 48 || part.y != top {
+							t.Fatalf("heading after %d glyphs at %g, %g", n, part.x, part.y)
+						}
+					}
+					if part.role == "P2" {
+						width := float32(468 - 2*(18+17))
+						if part.from != 0 {
+							width = last.W - 2*(18+17)
+						}
+						part.checkGlyphs(t, width, group, draws[i])
+						cuts = append(cuts, part)
+					}
+					n += draws[i].span.End - draws[i].span.Start
+					i++
+					return nil
+				})
+				if i != len(draws) {
+					t.Fatal("extra glyph submission")
+				}
+				counts = append(counts, n)
+				return err
+			})
+			if err != nil || !report.Complete() || !slices.Equal(counts, tc.counts) || len(cuts) != 2 {
+				t.Fatalf("glyphs %v, %d P2 fragments: %v", counts, len(cuts), err)
+			}
+			// Match identity and style for the entire article. Only the
+			// resumed lines may reflow. The opening can move vertically.
+			if len(got) != len(want) {
+				t.Fatalf("got %d glyphs, want %d", len(got), len(want))
+			}
+			for i, g := range got {
+				ref := want[i]
+				if i >= 179 {
+					ref.x, ref.y = g.x, g.y
+				} else if i >= 56 && tc.name == "deferred" {
+					ref.y += .75 * (182 - (23 + 18 + 2*authoredLineHeight))
+				}
+				if g != ref {
+					t.Fatalf("glyph %d: %+v, want %+v", i, g, ref)
+				}
+			}
+			first, rest := cuts[0], cuts[1]
+			if first.end != rest.start || first.text+rest.text != authoredVerify || first.tail != " " ||
+				rest.x != 48 || rest.y != last.Y || !slices.Equal(rest.lineText(), tc.lines) {
+				t.Fatalf("P2 resumed at (%g,%g) with %q", rest.x, rest.y, rest.lineText())
+			}
+		})
+	}
+}
+
+func installationGlyphs(t *testing.T, page *pagelayout.Page) ([]submission, []authoredGlyph) {
+	t.Helper()
+	d := quiet()
+	d.Page = func(template.PageInfo) error { return nil }
+	d.Frame = func(template.FrameInfo) error { return nil }
+	var draws []submission
+	if err := paintty.WalkPage(t.Context(), page, renderot.New(), d, record(&draws)); err != nil {
+		t.Fatal(err)
+	}
+	var glyphs []authoredGlyph
+	for _, draw := range draws {
+		glyphs = append(glyphs, readAuthoredGlyphs(t, draw)...)
+	}
+	return draws, glyphs
 }

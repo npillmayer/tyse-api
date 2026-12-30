@@ -160,8 +160,8 @@ on 130 px tracks. Both children start at their beginning.
 | 272 px | 117.1875 px | 99.890625 px |
 
 The [adaptive example](../internal/integration/columns_formatter_test.go)
-stacks below 320 px. Only the stack fits a 272 × 100 px frame. TySE's
-compiled columns always use equal tracks.
+stacks below 320 px. Only the stack fits a 272 × 100 px frame. A Go client can
+bind either formatter to the same pair of children.
 
 With surrounding paragraphs A and B, a forced 412 × 87 px opening
 takes A and leaves the checkpoint before C. At 272 × 148 px, C and B

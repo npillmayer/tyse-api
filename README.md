@@ -9,13 +9,18 @@ ships no content extensions.
 
 To build your own typesetter, start with the
 [independent client](internal/integration/README.md#run-the-independent-go-client).
-It uses the public API from a separate Go module.
+It declares an inset formatter and a chapter producer in a separate Go
+module, then uses [`extensions`](extensions/README.md) to bind them to
+the prepared document.
 
 See the [design guide](doc/README.md) for the package boundaries and how
 content moves from preparation to the selected pages.
 
 | What you want to do | Entry point | Start here |
 | --- | --- | --- |
+| Give names to positions in a callback's inputs | [`signature.Spec.Bind`](signature/signature.go) | [A heading followed by one or more entries](signature/example_test.go) |
+| Check extension calls before preparing a document | [`extensions.Observations.Declare`](extensions/README.md) | [One formatter for two sections](extensions/example_test.go) |
+| Bind producers and formatters to the prepared document | [`extensions.Declarations.Bind`](extensions/binding.go) | [Pass the bindings to pagination](extensions/README.md#bind-the-prepared-document) |
 | Prepare a label, measure a paragraph, compose a panel or format a table | [`compose`](compose/README.md) | [Layout examples](compose/example_test.go) and [callbacks](compose/hook_example_test.go) |
 | Insert a finished chart between HTML paragraphs | [`content.LoadOptions.ResolveBox`](../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs) | [Bookshop example](internal/integration/paint_custom_document_test.go) and [rendered page](compose/testdata/proof/custom-document.svg) |
 | Reflow a warning that stays together | [`Container.DocumentBlock`](compose/README.md#reflow-a-warning-in-a-document) | [Runnable example](compose/document_example_test.go) and [side-by-side proof](compose/testdata/proof/responsive-document.svg) |
@@ -59,7 +64,7 @@ available, including the bold face from `../tytui`. Run the Go examples,
 then the full suite including the [integration tests](internal/integration/README.md).
 
 ```sh
-GOWORK=off go test -mod=readonly ./compose ./flow -run '^Example' -count=1 -v
+GOWORK=off go test -mod=readonly ./compose ./flow ./signature ./extensions -run '^Example' -count=1 -v
 GOWORK=off go test -mod=readonly ./... -count=1
 ```
 

@@ -221,7 +221,7 @@ pagination and frozen paint. TySE tests verify how its own pipeline treats
 producer and formatter results, including the final PDF.
 
 - [x] Start with the existing private [selection helper](../tyse/internal/extensions/selection.go)
-  and [dispatch tests](../tyse/internal/extensions/probe_test.go).
+  and [dispatch tests](extensions/binding_test.go).
   Use small test-only definitions with distinct names. A producer can
   keep a fixed generated heading with a paragraph. A formatter can place
   complete children at prescribed offsets and record width offers.
@@ -239,7 +239,7 @@ producer and formatter results, including the final PDF.
 | Existing checks | Permanent home and evidence |
 | --- | --- |
 | [Admonition](internal/integration/admonition_delivery_test.go), [columns](internal/integration/columns_delivery_test.go), [labelled](internal/integration/labelled_delivery_test.go) and [combined delivery](internal/integration/columns_warning_delivery_test.go) | In `tyse-api`, retain the actual layouts, font-sensitive decisions, exact remainders, wrapper geometry, rejected trials, selected glyphs and replay after closure. Transfer missing expectations from the old extended PDF controls. |
-| [Argument extraction](../tyse/internal/extensions/arguments_test.go) and [binding](../tyse/internal/extensions/binding_test.go) | In TySE, check routing, wrapper ancestry, direct slots, preparation identity, repeated occurrences, whole-batch failure and source-aware diagnostics with private probes. |
+| [Argument extraction](extensions/arguments_test.go) and [binding](extensions/binding_test.go) | The public service checks wrapper ancestry, direct slots, preparation identity, repeated occurrences and whole-batch failure. TySE retains the routing and diagnostic checks in its marker and renderer tests. |
 | [Capture](../tyse/internal/typeset/extension_capture_test.go) and [cleanup](../tyse/internal/typeset/pagination_test.go) | In TySE, preserve captured bytes, generation, replay, cancellation, release counts and joined errors. Close producer services before search and formatter execution before the preparation session. Delivery uses frozen pages. |
 | [PDF comparison](../tyse/internal/typeset/probe_pdf_test.go), [labelled controls](internal/integration/labelled_example_test.go) and [wrapped projects](../tyse/internal/typeset/extension_capture_test.go) | In TySE, use known probe placements and independent plain HTML controls. Compare manual and project output, embedded faces, glyph IDs, line starts, positions, paint, borders and page counts. Verify a rejected trial leaves no ink. |
 | [CLI](../tyse/internal/cli/extension_test.go), [errors](../tyse/internal/typeset/probe_failure_test.go), [isolation](../tyse/internal/typeset/probe_isolation_test.go) and [publication](../tyse/internal/typeset/extension_publication_test.go) | In TySE, retain input validation order, selection for available definitions, located failures, concurrent jobs, alias protection and destination preservation. Exercise the official command separately with its real list. |
@@ -309,9 +309,9 @@ the six ordinary and five enabled inputs in both modes.
   their implementations and the shared pair helper. Remove assumptions
   about `titledParagraphs`, `twoBlocks`, `data-title`, `data-gap`, bold
   weight and permitted names from the shared code, including
-  [production](../tyse/internal/extensions/production.go),
-  [binding](../tyse/internal/extensions/binding.go) and
-  [diagnostics](../tyse/internal/extensions/errors.go). Keep only the
+  [production](extensions/production.go),
+  [binding](extensions/binding.go) and
+  [diagnostics](extensions/errors.go). Keep only the
   private machinery TySE uses to run its own extensions. Avoid designing
   a general registration or argument schema for hypothetical features.
 - [x] The TySE maintainers own the list of shipped Go extensions.

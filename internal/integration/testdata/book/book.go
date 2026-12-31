@@ -2,86 +2,125 @@
 package book
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"strconv"
 
 	"github.com/npillmayer/css-box-layout/layout"
+	"github.com/npillmayer/pagelayout"
 	"github.com/npillmayer/pagelayout/content"
 	"github.com/npillmayer/tyse-api/compose"
+	"github.com/npillmayer/tyse-api/extensions"
+	"github.com/npillmayer/tyse-api/signature"
 )
 
-type section struct {
-	source content.SourceInfo
-	host   compose.Content
-	blocks []compose.Content
+// The book treats sections with data-inset as stacks and bare sections
+// as chapter openings. Leave both in the document for normal preparation.
+func loadBook(ctx context.Context, input io.Reader) (*pagelayout.SpanPlan, extensions.Declarations, error) {
+	var seen extensions.Observations
+	doc, err := content.Load(input, content.LoadOptions{
+		SourceName: "book.html",
+		ResolveBox: func(src content.SourceInfo) (layout.Box, bool, error) {
+			if src.Name == "section" && src.Classification == content.SourceResidual {
+				seen.Hosts = append(seen.Hosts, src.Source)
+			}
+			return layout.Box{}, false, nil
+		},
+	})
+	if err != nil {
+		return nil, extensions.Declarations{}, err
+	}
+	plan, err := pagelayout.Plan(doc)
+	if err != nil {
+		return nil, extensions.Declarations{}, err
+	}
+
+	spec, err := signature.New(signature.OneOrMore("paragraphs"))
+	if err != nil {
+		return nil, extensions.Declarations{}, err
+	}
+	seen.Document = doc.SourceID()
+	calls, err := seen.Declare(ctx, doc, func(src content.SourceInfo) (extensions.Definition, error) {
+		def := extensions.Definition{Name: "chapter", Producer: compose.ProducerFunc(keepOpening)}
+		if value, ok := insetAttribute(src); ok {
+			def = extensions.Definition{Name: "inset"}
+			left, err := parseInset(value)
+			if err != nil {
+				def.Attribute = "data-inset"
+				return def, err
+			}
+			def.Formatter = insetFactory{spec, left}
+		}
+
+		// This book expects three direct paragraphs. The service checks
+		// their prepared block identities and order after normalization.
+		count := 0
+		for _, id := range src.Children {
+			child, _ := doc.NodeSource(id)
+			if child.Kind != src.Kind || child.Classification != content.SourceResidual {
+				continue
+			}
+			if child.Name != "p" {
+				return def, fmt.Errorf("expected a direct paragraph at %s", child.Source.Path)
+			}
+			count++
+		}
+		if count != 3 {
+			return def, fmt.Errorf("expected three paragraphs, got %d", count)
+		}
+		return def, nil
+	})
+	if err != nil {
+		return nil, extensions.Declarations{}, err
+	}
+	return plan, calls, nil
 }
 
-// Each sample has one section in the body. Extract all the children
-// through the same host handle that will receive the binding.
-func readSection(p *content.PreparedSnapshot) (section, error) {
-	doc := p.Document()
-	body, err := p.Children(doc.Residual().Root, content.FitContinuation{})
-	if err != nil {
-		return section{}, err
-	}
-	if len(body) != 1 {
-		return section{}, fmt.Errorf("expected a single section")
-	}
-	box := body[0].Box
-	info, _ := box.Info()
-	src, ok := doc.NodeSource(info.Source.NodeID)
-	if !ok || src.Name != "section" {
-		return section{}, fmt.Errorf("%s: expected a section", info.Source.Path)
-	}
-	host, err := compose.NewContent(p, box)
-	if err != nil {
-		return section{}, err
-	}
-	items, err := host.Items()
-	if err != nil {
-		return section{}, err
-	}
-	if len(items) != 3 {
-		return section{}, fmt.Errorf("%s: expected three paragraphs", src.Source.Path)
-	}
-	s := section{source: src, host: host}
-	for _, item := range items {
-		child, _ := item.Info()
-		box, _ := child.Box.Info()
-		node, ok := doc.NodeSource(box.Source.NodeID)
-		if !ok || child.Kind != compose.BlockItem || node.Parent != src.Source.NodeID || node.Name != "p" {
-			return section{}, fmt.Errorf("%s: expected a direct paragraph", src.Source.Path)
+func insetAttribute(src content.SourceInfo) (string, bool) {
+	for _, a := range src.Attributes {
+		if a.Namespace == "" && a.Key == "data-inset" {
+			return a.Val, true
 		}
-		block, err := item.Content()
-		if err != nil {
-			return section{}, err
-		}
-		s.blocks = append(s.blocks, block)
 	}
-	return s, nil
+	return "", false
 }
 
 // The author defines data-inset in whole CSS pixels, on the left only.
-type insetStack float32
-
-func (s section) inset() (insetStack, error) {
-	for _, a := range s.source.Attributes {
-		if a.Namespace == "" && a.Key == "data-inset" {
-			n, err := strconv.ParseUint(a.Val, 10, 16)
-			if err != nil {
-				return 0, fmt.Errorf("%s: data-inset %q must be whole pixels: %w", s.source.Source.Path, a.Val, err)
-			}
-			return insetStack(n), nil
-		}
+func parseInset(value string) (float32, error) {
+	n, err := strconv.ParseUint(value, 10, 16)
+	if err != nil {
+		return 0, fmt.Errorf("data-inset %q must be whole pixels: %w", value, err)
 	}
-	return 0, fmt.Errorf("%s: missing data-inset", s.source.Source.Path)
+	return float32(n), nil
+}
+
+type insetFactory struct {
+	spec signature.Spec
+	left float32
+}
+
+func (f insetFactory) Signature() signature.Spec { return f.spec }
+
+func (f insetFactory) NewFormatter(slots signature.Slots) compose.ContainerFormatter {
+	start, end, ok := slots.Range("paragraphs")
+	if !ok {
+		return nil
+	}
+	return insetStack{left: f.left, start: start, end: end}
+}
+
+// Keep only the range for this occurrence. Each request supplies its own items.
+type insetStack struct {
+	left       float32
+	start, end int
 }
 
 // The widest child determines each intrinsic bound. Reserve the inset once.
 func (inset insetStack) Intrinsic(r compose.MeasureRequest) (layout.IntrinsicWidths, error) {
-	inner := max(0, r.Width-float32(inset))
+	inner := max(0, r.Width-inset.left)
 	var w layout.IntrinsicWidths
-	for _, block := range r.Items {
+	for _, block := range r.Items[inset.start:inset.end] {
 		child, err := r.Services.Intrinsic(block, compose.IntrinsicRequest{Width: inner})
 		if err != nil {
 			return layout.IntrinsicWidths{}, err
@@ -89,19 +128,19 @@ func (inset insetStack) Intrinsic(r compose.MeasureRequest) (layout.IntrinsicWid
 		w.MinContent = max(w.MinContent, child.MinContent)
 		w.MaxContent = max(w.MaxContent, child.MaxContent)
 	}
-	w.MinContent += float32(inset)
-	w.MaxContent += float32(inset)
+	w.MinContent += inset.left
+	w.MaxContent += inset.left
 	return w, nil
 }
 
 // Each offer gets a fresh stack. The allocation includes the left inset.
 func (inset insetStack) Compose(r compose.ComposeRequest) (compose.Box, error) {
-	x := float32(inset)
+	x := inset.left
 	if x >= r.ContentWidth {
 		return compose.Box{}, fmt.Errorf("inset %g leaves no space at width %g", x, r.ContentWidth)
 	}
 	stack := compose.CompositionSpec{Width: r.ContentWidth}
-	for _, block := range r.Items {
+	for _, block := range r.Items[inset.start:inset.end] {
 		box, err := r.Services.Layout(block, compose.LayoutRequest{Width: r.ContentWidth - x})
 		if err != nil {
 			return compose.Box{}, err

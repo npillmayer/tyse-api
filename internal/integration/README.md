@@ -2,8 +2,9 @@
 
 Run these tests to see how a Go application prepares styled text, binds
 extensions to HTML, paginates a document and paints the selected pages.
-This directory is test-only. Start with [`compose`](../../compose/README.md)
-or [`flow`](../../flow/README.md) for the public API.
+This directory is test-only. Start with [`extensions`](../../extensions/README.md)
+to bind authored calls, [`compose`](../../compose/README.md) for the
+callbacks or [`flow`](../../flow/README.md) for custom queues.
 
 ## Font fixtures
 
@@ -48,43 +49,56 @@ measurements and page breaks.
 
 ## Run the independent Go client
 
-The [book client](testdata/book/book.go) implements two policies using
-the public `compose` package. Run its [layout tests](testdata/book/book_test.go)
-from the `tyse-api` root with Gentium Plus Regular available.
+The [book client](testdata/book/book.go) implements two policies with
+`compose`, declares its formatter inputs with `signature` and uses
+[`extensions`](../../extensions/README.md) to bind the prepared document.
+Run its [layout tests](testdata/book/book_test.go) and the
+[production dependency checks](dependencies_test.go) from the `tyse-api`
+root with Gentium Plus Regular available.
 
 ```sh
-GOWORK=off go test -mod=readonly ./internal/integration -run '^TestIndependentClient$' -count=1 -v
+GOWORK=off go test -mod=readonly ./internal/integration -run '^Test(IndependentClient|ProductionDependencies)$' -count=1 -v
 ```
 
 [TestIndependentClient](independent_client_test.go) copies the source into
 a temporary `example.org/book` module, supplies the font and points the
 module at this checkout and its sibling engines. Go only applies local
 replacements from the main module, so the test adds them explicitly.
-The client runs with `GOWORK=off` and `GOPROXY=off`. The test checks its
-direct imports for private packages and its dependency tree for TySE.
+The client runs with `GOWORK=off` and `GOPROXY=off`. The harness requires
+the book package itself to import all three public packages. It checks
+the client and its tests for private imports, the dependency tree for
+TySE and the test log for every expected pass.
 
-The Go author makes four choices in this example.
+Follow one section from HTML to the page.
 
-1. **Prepare the text.** Load and plan the document, select the font and
-   shaper, then prepare the text once for all width trials.
-2. **Recognise the input.** Extract the three paragraphs through the
-   section handle that will receive the binding. The client interprets
-   `data-inset="12"` as 12 whole CSS pixels on the left. It reports the
-   source path and invalid value for `data-inset="12px"`.
-3. **Choose the callback.** Bind `insetStack` with `Container.BindInterior`
-   to try a complete stack at each width. For the chapter example, use
-   `Execution.ProduceInterior` to keep the first two paragraphs together.
-   The producer adds no title.
-4. **Choose the page and delivery.** Supply the frames and inspect the
-   selected page's boxes and paragraph order. The chapter test reads the
-   frozen page after closing the preparation session. An application can
-   also [paint selected pages](columns_document_example_test.go).
+1. **Recognise the input.** `loadBook` observes sections while loading
+   HTML. The book expects three direct paragraphs. A bare section opens
+   a chapter. A section with `data-inset="12"` gets a stack with 12 CSS
+   pixels on the left. The client rejects `12px` before loading fonts.
+2. **Declare the callbacks.** `Observations.Declare` records a Go
+   producer for the chapter or a formatter factory for the stack.
+   The factory declares one repeated role named `paragraphs`.
+3. **Prepare and bind.** The client supplies its font, shaper and frames.
+   `bindBook` passes the single preparation to `Declarations.Bind`.
+   The producer keeps the first two paragraphs together. Each stack
+   reads its own range of items during measurement and layout.
+4. **Try the pages.** The client supplies the interiors and executor to
+   pagination. The tests inspect the selected children's original
+   identities, widths and coordinates. The chapter test reads the
+   frozen page after closing the bindings and preparation session.
 
-At 152 px, changing the inset from 4 to 12 px wraps the middle paragraph
-onto a second line. In the chapter example the first and last frames
-each fit one line and the middle frame fits two. Ordinary flow gives
-paragraph counts `[1 2 0]`.
-The keep changes them to `[0 2 1]`.
+The [low-level controls](testdata/book/controls_test.go) still bind the
+same policies directly with `compose`. Both paths refuse a partial
+stack at 300 × 60 px and fit it whole at 120 × 120 px. In the chapter
+example the keep changes the three frames' paragraph counts from
+`[1 2 0]` to `[0 2 1]`.
+
+`TestRepeatedInset` puts two sections in one document. At 152 px the
+middle paragraph wraps with a 12 px inset and fits on one line with a
+4 px inset. `TestBadInsetChild` makes the second section's middle
+paragraph inline. Binding reports `section[2]` and zero-based slot 1,
+and returns no bindings for either section. `TestInsetRetry` retries
+the same binding after a 120 px inset leaves no room in a 120 px frame.
 
 ## Run the examples
 
@@ -124,7 +138,7 @@ GOWORK=off go test -mod=readonly ./internal/integration -count=1
 | Check label width thresholds | [`TestLabelledPolicy`](labelled_policy_test.go) |
 | Place a chart inside an HTML document | [`TestCustomDocumentProof`](paint_custom_document_test.go) |
 | Compare an indivisible warning with one that can split | [`TestResponsiveDocumentProof`](responsive_document_test.go) and [`TestStructuredDocumentProof`](structured_proof_test.go) |
-| Check the imports of the two public packages | [`TestProductionDependencies`](dependencies_test.go) |
+| Check the imports of `signature`, `extensions`, `compose`, `flow` and the CSS packages | [`TestProductionDependencies`](dependencies_test.go) |
 
 ## Inspect a proof
 

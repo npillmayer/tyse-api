@@ -8,8 +8,13 @@ fixed**. The chapters below follow those choices from source to output.
 For a first run, start with the [package and example index](../README.md).
 For the application as a whole, see [TySE's design](../../tyse/doc/DESIGN.md).
 
-The [extension call proposal](EXT-CALL-DESIGN.md) describes how Go and
-Starlark formatters could share named slots for prepared content.
+The [signature example](../signature/example_test.go) assigns names to
+the positions of a heading and its entries. The [extension service](../extensions/README.md)
+checks those positions against the source, then binds the actual prepared
+children for pagination. The [independent book client](../internal/integration/README.md#run-the-independent-go-client)
+uses the service from its own Go module. The [extension call design](EXT-CALL-DESIGN.md)
+and [implementation plan](EXT-CALL-PLAN.md) describe the TySE migration
+and the [Starlark formatter bridge](../../tyse-starlark/README.md#named-block-formatters).
 
 ## Reading order
 

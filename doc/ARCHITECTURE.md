@@ -9,17 +9,30 @@ while leaving those decisions with the components that own them.
 
 An arrow means **imports**. The diagram shows selected direct Go imports
 with the common `github.com/npillmayer/` prefix omitted. Gold identifies
-TySE packages, green the two public API packages, blue the layout engines
+TySE packages, green the API packages used for layout, blue the layout engines
 and grey the drawing packages. A callback can run in the opposite direction
 to an import because the engine declares the interface it calls.
 
-![TySE typeset connects extensions, typography, pagination and PDF. Compose and flow independently import content and CSS layout.](diagrams/package-imports.svg)
+![TySE selection and rendering use the public extension service, which imports signature, compose, content and CSS layout.](diagrams/package-imports.svg)
 
 [Graphviz source](diagrams/package-imports.dot) ·
 [Engine packages](../../pagelayout/doc/API.md#current-package-dependencies) ·
 [Production dependency test](../internal/integration/dependencies_test.go)
 
-The two public packages have independent clients. Their direct imports
+TySE and the [independent book client](../internal/integration/README.md#run-the-independent-go-client)
+share the same service for authored calls.
+
+- [`signature`](../signature/signature.go) uses only the standard library
+  to map names to ranges of input positions. The [example](../signature/example_test.go)
+  reuses one declaration for lists of different lengths.
+- [`extensions`](../extensions/README.md) checks source occurrences and
+  collects prefixes before preparation. After preparation it checks the
+  whole batch, runs producers and binds formatters to the resulting
+  children. It imports `signature`, `compose`, `pagelayout/content` and
+  `css-box-layout/layout`. The application supplies markup rules and
+  callbacks, connects the bindings to pagination and owns the session.
+
+The two layout packages have independent clients. Their direct imports
 outside the standard library are small enough to list in full.
 
 | Package | Direct imports | What the caller gets |
@@ -66,7 +79,7 @@ and concrete OpenType adapters. Another client can supply the
 [fixed-cell test backend](../compose/compose_test.go).
 
 This keeps concrete shaping, font discovery, template search and PDF
-dependencies out of both public API packages. The [integration tests](../internal/integration/README.md)
+dependencies out of the public API packages. The [integration tests](../internal/integration/README.md)
 deliberately bring several of them together. For dependency checks, inspect
 the production import closure separately from test imports and the module
 requirements in [go.mod](../go.mod).
@@ -78,12 +91,16 @@ the CLI. TySE maintainers own the [official list](../../tyse/internal/extensions
 It is empty. The renderer handles `data-tyse` as an ordinary HTML attribute.
 
 - [`tyse/internal/extensions`](../../tyse/internal/extensions/README.md)
-  handles selection, declaration and binding for a job. TySE tests
-  supply private callbacks to check this path.
+  validates job selections, observes HTML markers and resolves names
+  and attributes. It passes each occurrence to `tyse-api/extensions`
+  in source order. The [test callbacks](../../tyse/internal/testcontent/probe.go)
+  are absent from the shipped command.
 - [`tyse/internal/typeset`](../../tyse/internal/typeset/README.md) connects
   the template catalog and typography backend to
   [pagination](../../tyse/internal/typeset/pagination.go) and
-  [PDF delivery](../../tyse/internal/typeset/render.go). Its document
+  [PDF delivery](../../tyse/internal/typeset/render.go). It prepares the
+  declared prefixes with the document and closes the public bindings
+  before closing the session and painting the frozen pages. Its document
   path uses the paginator's own registers. The command has no dependency
   on `tyse-api/flow`.
 

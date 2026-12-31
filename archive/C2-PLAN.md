@@ -298,13 +298,13 @@ the existing application package so C3 can assess their cost.
   Continue accepting one exact name per flag in any order.
 - [x] In [`markers.go`](../../tyse/internal/extensions/markers.go)
   resolve the enabled name, require a `div` and reuse the strict
-  [gap parser](../../tyse/internal/extensions/declarations.go).
+  [gap parser](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/declarations.go).
   Give the parser a shared name. Require two participating direct
   divs for `labelled`. Keep the existing source-order diagnostics for
   marked children. Reject calls inside a labelled host and labelled
   calls inside another extension, including indirect nesting.
   Preserve both warning slots in columns.
-- [x] Reuse [`Declarations.extract`](../../tyse/internal/extensions/arguments.go).
+- [x] Reuse [`Declarations.extract`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/arguments.go).
   Match the full source and the actual normalized parent. Check both
   arguments before production. Preserve the exact host and whole
   handles from that traversal. Leave the special child substitution
@@ -313,7 +313,7 @@ the existing application package so C3 can assess their cost.
 - [x] In [`produceWarnings`](../../tyse/internal/extensions/admonition.go)
   stage both formatter kinds with their original host and ordered
   inputs. Only the warning calls the producer. Keep the original batch
-  indices until all substitutions succeed. In [`stageBindings`](../../tyse/internal/extensions/binding.go)
+  indices until all substitutions succeed. In [`stageBindings`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/binding.go)
   choose `equalColumns` or `labelledBlock` from the declaration.
   Reject an unexpected name explicitly. For each formatter occurrence
   call `NewContainer` and `BindInterior` and record its capability and
@@ -324,7 +324,7 @@ the existing application package so C3 can assess their cost.
   borrowing service from step 2 out of this path. Publish only a
   complete batch. Close the execution before the preparation session
   as `selectPages` does today, including on failure.
-- [x] Extend [`SetupError`](../../tyse/internal/extensions/errors.go)
+- [x] Extend [`SetupError`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/errors.go)
   to locate forced breaks inside either indivisible formatter.
   Retain `Bindings.TrialError` for exact capability failures. Check
   `TestExtensionLabelledSelection`, `TestExtensionLabelledMarkers`
@@ -366,7 +366,7 @@ on the paginator, typography adapter or PDF adapter in `internal/extensions`.
 Use `internal/extensions` tests to inspect the actual declarations,
 trial boxes and selected fragments before comparing rendered pages.
 Keep instrumented callbacks local to tests, as in the
-[bindings tests](../../tyse/internal/extensions/binding_test.go).
+[bindings tests](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/binding_test.go).
 
 - [x] In [`TestExtensionLabelledDispatch`](../../tyse/internal/extensions/labelled_dispatch_test.go)
   put a columns panel between two labelled blocks in one article.
@@ -606,7 +606,7 @@ bound it. The following describes the application before step 3.
    [`Declarations.produce`](../../tyse/internal/extensions/admonition.go)
    supplies `composeAdmonition` to `produceWarnings`. Only `columns`
    bypasses this producer and stages its inputs for formatting.
-3. [`stageBindings`](../../tyse/internal/extensions/binding.go) retains
+3. [`stageBindings`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/binding.go) retains
    the completed warning interiors and assigns [`equalColumns`](../../tyse/internal/extensions/columns.go)
    to every remaining panel. `selectPages` installs the interiors and executor,
    paginates, then closes the bindings before the session. `renderLoaded`
@@ -643,8 +643,8 @@ excluding the formatter implementation, tests and comments.
 | 3 | `selection.go` | Store a field in `Selection`, read it in `Enabled` and set it in `selectFrom`. | [Independent selections](../../tyse/internal/extensions/selection_test.go) |
 | 1 | `selection.go` | Include the name in `isPairFormatter`. | [Formatter bindings](../../tyse/internal/extensions/labelled_binding_test.go) |
 | 2 | [`markers.go`](../../tyse/internal/extensions/markers.go) | Recognize the name in `resolve` before checking enablement. Choose the `div` host and gap parser in a second switch. | [Host, parameters and nesting](../../tyse/internal/extensions/labelled_markers_test.go) |
-| 1 | [`declarations.go`](../../tyse/internal/extensions/declarations.go) | Require ordinary direct divs in `collectChildren`. Marked children get separate checks in source order. | [Wrong children](../../tyse/internal/extensions/labelled_markers_test.go) |
-| 1 | [`binding.go`](../../tyse/internal/extensions/binding.go) | Construct `labelledBlock` with this occurrence's gap in `stageBindings`. | [Mixed calls and located errors](../../tyse/internal/extensions/labelled_dispatch_test.go) |
+| 1 | [`declarations.go`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/declarations.go) | Require ordinary direct divs in `collectChildren`. Marked children get separate checks in source order. | [Wrong children](../../tyse/internal/extensions/labelled_markers_test.go) |
+| 1 | [`binding.go`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/binding.go) | Construct `labelledBlock` with this occurrence's gap in `stageBindings`. | [Mixed calls and located errors](../../tyse/internal/extensions/labelled_dispatch_test.go) |
 | 1 | [`cli.go`](../../tyse/internal/cli/cli.go) | List the name separately in the `Run` flag help. | [Help and usage](../../tyse/internal/cli/extension_test.go) |
 
 **Four decisions already shared.** Four callers consult the same
@@ -657,12 +657,12 @@ still need the formatter kind, staging and error handling.
 | `checkedNames` | The compiled definition must have kind `formatter`. |
 | `collectChildren` | Exactly two participating blocks are required. |
 | [`produceWarnings`](../../tyse/internal/extensions/admonition.go) | Stage the original `host` and ordered inputs for formatting. Only an admonition enters production. |
-| [`SetupError`](../../tyse/internal/extensions/errors.go) | A forced break inside either indivisible host identifies its slot in the [renderer diagnostic](../../tyse/internal/typeset/extension_render_test.go). |
+| [`SetupError`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/errors.go) | A forced break inside either indivisible host identifies its slot in the [renderer diagnostic](../../tyse/internal/typeset/extension_render_test.go). |
 
 Both formatters use the renamed `formatterGap` parser. Unexpected
 names fail in production and binding. `bindingError` reports the
 original slot and path for either formatter. The special handling
-in [`Declarations.extract`](../../tyse/internal/extensions/arguments.go)
+in [`Declarations.extract`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/arguments.go)
 still applies only to `columns`. A direct warning receives the exact
 handle from its panel. A labelled block never substitutes a warning.
 `bindingPlan.open`, `Bindings.TrialError` and `selectPages` stayed unchanged.

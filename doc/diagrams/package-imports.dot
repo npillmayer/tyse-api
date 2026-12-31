@@ -10,6 +10,8 @@ digraph PackageImports {
     job [label="tyse/internal/typeset"]
     extensions [label="tyse/internal/extensions\nNo shipped definitions"]
     node [color="#4d9d89", fillcolor="#e2f5ee"]
+    service [label="tyse-api/extensions"]
+    signature [label="tyse-api/signature"]
     compose [label="tyse-api/compose"]
     flow [label="tyse-api/flow"]
     node [color="#8ca6c3", fillcolor="#eff5fc"]
@@ -24,8 +26,9 @@ digraph PackageImports {
     pdf [label="docrender/pdf"]
     print [label="docrender/print"]
 
-    job -> {adapter pages prep extensions}
-    extensions -> compose
+    job -> {adapter pages prep extensions service}
+    extensions -> {service compose}
+    service -> {signature compose content core}
     adapter -> {pdf paint}
     pdf -> print
     paint -> pages

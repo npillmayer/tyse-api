@@ -59,8 +59,13 @@ func TestIndependentClient(t *testing.T) {
 	if err := json.Unmarshal(out, &pkg); err != nil {
 		t.Fatal(err)
 	}
-	if pkg.ImportPath != client || !slices.Contains(pkg.Imports, api+"/compose") {
-		t.Fatalf("expected %s to use the public compose package, got %+v", client, pkg)
+	if pkg.ImportPath != client {
+		t.Fatalf("expected independent module %s, got %s", client, pkg.ImportPath)
+	}
+	for _, name := range []string{"compose", "extensions", "signature"} {
+		if !slices.Contains(pkg.Imports, api+"/"+name) {
+			t.Errorf("expected %s itself to import %s/%s, got %v", client, api, name, pkg.Imports)
+		}
 	}
 	for _, path := range slices.Concat(pkg.Imports, pkg.TestImports, pkg.XTestImports) {
 		if strings.Contains("/"+path+"/", "/internal/") {
@@ -83,7 +88,11 @@ func TestIndependentClient(t *testing.T) {
 		}
 	}
 	t.Log(log.String())
-	for _, name := range []string{"TestInset", "TestMalformedInset", "TestChapterOpening"} {
+	for _, name := range []string{
+		"TestInset", "TestInset/12px", "TestInset/4px", "TestChapterOpening",
+		"TestServiceInset", "TestServiceInset/12px", "TestServiceInset/4px", "TestServiceChapterOpening",
+		"TestRepeatedInset", "TestInsetRetry", "TestMalformedInset", "TestSectionMarkup", "TestBadInsetChild",
+	} {
 		if !slices.Contains(passed, name) {
 			t.Errorf("missing successful client test %s", name)
 		}

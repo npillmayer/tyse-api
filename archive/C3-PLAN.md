@@ -139,9 +139,9 @@ two callers to the resolved kind and removed the predicate.
 | C2 caller | Decision after C3 |
 | --- | --- |
 | `checkedNames` | [`validateDefinitions`](../../tyse/internal/extensions/definitions.go) checks the kind, argument rule, callback and nesting permission for every entry. |
-| [`collectChildren`](../../tyse/internal/extensions/declarations.go) | `checkChildCount` uses the argument rule to check the number of participating children. |
-| `produceWarnings` | [`stageCalls`](../../tyse/internal/extensions/production.go) uses the kind to stage formatters and register each producer with its own callback. |
-| [`SetupError`](../../tyse/internal/extensions/errors.go) | A forced boundary inside an indivisible formatter is attributed to the original slot using the formatter kind and source ancestry. |
+| [`collectChildren`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/declarations.go) | `checkChildCount` uses the argument rule to check the number of participating children. |
+| `produceWarnings` | [`stageCalls`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/production.go) uses the kind to stage formatters and register each producer with its own callback. |
+| [`SetupError`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/errors.go) | A forced boundary inside an indivisible formatter is attributed to the original slot using the formatter kind and source ancestry. |
 
 A possible future three-child formatter illustrates the distinction.
 It would need a new argument check while retaining formatter staging
@@ -298,7 +298,7 @@ including the permission to receive a warning.
   the job's owned entries or an immutable value. Ordinary scopes
   still link to their outer wrappers. Preserve source identity and
   the order of observation, planning, declaration and preparation.
-- [x] In [`declarations.go`](../../tyse/internal/extensions/declarations.go)
+- [x] In [`declarations.go`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/declarations.go)
   give the argument rules small, named operations to validate the
   host and parse its parameter, check an ordinary child and check the
   final count. Keep the common walk in `collectChildren`. Store
@@ -315,7 +315,7 @@ including the permission to receive a warning.
 - [x] Decide nesting at the nearest marked ancestor. Require both the
   parent's explicit permission for the child's exact definition and
   a direct source-parent match. Reuse this rule in
-  [`Declarations.extract`](../../tyse/internal/extensions/arguments.go)
+  [`Declarations.extract`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/arguments.go)
   when handing the parent's exact item to the nested call. Keep the
   full source and parent checks. Do not recover ancestry from a path
   string or re-extract the warning through an independent traversal.
@@ -327,15 +327,15 @@ including the permission to receive a warning.
   wrong count still belongs to the parent. Detect visible direct
   text when matching normalized items during extraction.
 - [x] Let the titled rule drive `Prefixes` and
-  [`PreparationError`](../../tyse/internal/extensions/errors.go).
+  [`PreparationError`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/errors.go).
   Preserve `admonition.title`, the host's resolved style with weight
   700 and fresh prefix slices in host order. Only a direct warning
   in columns has a nonzero prefix parent. Neither formatter
   contributes a heading.
 - [x] Exercise the matrix below using [marker tests](../../tyse/internal/extensions/markers_test.go),
   [labelled cases](../../tyse/internal/extensions/labelled_markers_test.go),
-  [prefix checks](../../tyse/internal/extensions/declarations_test.go)
-  and [argument tests](../../tyse/internal/extensions/arguments_test.go).
+  [prefix checks](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/declarations_test.go)
+  and [argument tests](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/arguments_test.go).
   Extend existing cases before adding a new fixture.
 
 | Input | Check |
@@ -355,7 +355,7 @@ and its marked scope the same job-owned definition. `parseHost`,
 Declaration and extraction both check `allowsDirectChild` and the
 original parent. Neither branches on an extension name.
 
-The [private job test](../../tyse/internal/extensions/arguments_test.go)
+The [private job test](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/arguments_test.go)
 renamed the panel and gave it permission to receive only `notice`.
 The nested notice received the exact second input handle and its own
 `notice.title` heading. The job rejected an enabled `admonition` in
@@ -382,7 +382,7 @@ and [formatter trials](../compose/README.md#arrange-authored-blocks-during-page-
 - [x] Keep `composeAdmonition` in [`admonition.go`](../../tyse/internal/extensions/admonition.go).
   Move the batch coordination (`stagedCall`, `Declarations.produce`,
   `produceWarnings` and `productionError`) together into
-  [`production.go`](../../tyse/internal/extensions/production.go).
+  [`production.go`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/production.go).
   Rename the staging helper `stageCalls`. Finish extraction for
   the entire batch before running any producer.
 - [x] Stage formatters by kind with the original host and a copy of
@@ -397,7 +397,7 @@ and [formatter trials](../compose/README.md#arrange-authored-blocks-during-page-
   panel. Substitute only into its original slot in the staged copy.
   Keep original batch indices until every substitution succeeds.
   Close the producer execution and borrowed service before formatting.
-- [x] In [`stageBindings`](../../tyse/internal/extensions/binding.go)
+- [x] In [`stageBindings`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/binding.go)
   retain a completed producer interior or call the resolved formatter
   constructor with this occurrence's gap. Create a fresh
   `compose.NewContainer`, `BindInterior` and `FormatterBinding` for
@@ -408,12 +408,12 @@ and [formatter trials](../compose/README.md#arrange-authored-blocks-during-page-
   Keep the [execution checks](../compose/execution.go) for nil
   callbacks and duplicate capabilities. On any failure return no
   bindings and never fall back to another formatter.
-- [x] In [`SetupError`](../../tyse/internal/extensions/errors.go) use
+- [x] In [`SetupError`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/errors.go) use
   formatter kind to locate forced breaks inside today's indivisible
   hosts. Preserve `Bindings.TrialError` for exact capability failures,
   including unrelated capabilities with identical names. Remove
   `isPairFormatter` once all four callers have migrated.
-- [x] Preserve [`bindingPlan.open`](../../tyse/internal/extensions/binding.go)
+- [x] Preserve [`bindingPlan.open`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/binding.go)
   and [`selectPages`](../../tyse/internal/typeset/pagination.go).
   One formatter execution serves the document through its last trial.
   The parent fitter supplies the active child services. Close the
@@ -421,7 +421,7 @@ and [formatter trials](../compose/README.md#arrange-authored-blocks-during-page-
   and retain only the resources needed to paint frozen pages.
 - [x] Adapt the tests that supply a callback directly to the staging
   helper, including [admonition failures](../../tyse/internal/extensions/admonition_test.go),
-  [binding checks](../../tyse/internal/extensions/binding_test.go) and
+  [binding checks](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/binding_test.go) and
   [mixed dispatch](../../tyse/internal/extensions/labelled_dispatch_test.go).
   Supply tracing or failing functions on test-local copies of definitions.
   Keep the missing-callback test at the execution boundary by corrupting
@@ -437,7 +437,7 @@ document supplies a nil container executor. `stageBindings` checks the
 entire batch before the first constructor runs, then gives each
 formatter its own gap, container, capability and source.
 
-The [producer dispatch test](../../tyse/internal/extensions/binding_test.go)
+The [producer dispatch test](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/binding_test.go)
 registered two producers with identical title and body material.
 The callbacks ran in source order (`notice`, `admonition`, `notice`)
 with their own capabilities. Only the middle call replaced a panel
@@ -568,9 +568,9 @@ including its references to `twoBlocks` and the constructor.
 | Name constant and compiled entry | 2 | 1 or 2 | 2 | [`definitions.go`](../../tyse/internal/extensions/definitions.go) declares the constant and adds one entry in `compiledDefinitions`. |
 | Selection storage, membership and assignment | 3 | 0 | 0 | [`selectFrom`](../../tyse/internal/extensions/selection.go) stores enabled flags by definition index. `Enabled` uses `lookup`. |
 | Membership in `isPairFormatter` | 1 | 0 | 0 | The predicate is gone. Its [four callers](#four-uses-of-the-same-predicate) use the kind or argument rule. |
-| Marker recognition, host and parameter selection | 2 | 0 | 0 | [`resolve`](../../tyse/internal/extensions/markers.go) uses the job's `lookup`. [`parseHost`](../../tyse/internal/extensions/declarations.go) selects the host and gap parser by rule. |
-| Ordinary child check | 1 | 0 | 0 | [`collectChildren`](../../tyse/internal/extensions/declarations.go) delegates to `checkOrdinaryChild` and `checkChildCount`. |
-| Callback selection outside the entry | 1 | 0 | 0 | [`stageCalls`](../../tyse/internal/extensions/production.go) stages the inputs. [`stageBindings`](../../tyse/internal/extensions/binding.go) calls `def.newFormatter` with the occurrence's gap. |
+| Marker recognition, host and parameter selection | 2 | 0 | 0 | [`resolve`](../../tyse/internal/extensions/markers.go) uses the job's `lookup`. [`parseHost`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/declarations.go) selects the host and gap parser by rule. |
+| Ordinary child check | 1 | 0 | 0 | [`collectChildren`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/declarations.go) delegates to `checkOrdinaryChild` and `checkChildCount`. |
+| Callback selection outside the entry | 1 | 0 | 0 | [`stageCalls`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/production.go) stages the inputs. [`stageBindings`](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/binding.go) calls `def.newFormatter` with the occurrence's gap. |
 | CLI list | 1 | 0 | 0 | [`extensionUsage`](../../tyse/internal/cli/cli.go) gets the names from [`typeset.ExtensionNames`](../../tyse/internal/typeset/render.go), which delegates to `extensions.Names`. |
 | **Total** | **11** | **1 or 2** | **2** | **One file.** |
 
@@ -596,7 +596,7 @@ would require further Go checks.
   use that permission.
   There is no default producer or formatter. The old name predicate
   and single-producer staging path are gone.
-- **Test independence.** The [argument tests](../../tyse/internal/extensions/arguments_test.go)
+- **Test independence.** The [argument tests](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/arguments_test.go)
   look up the entries they rename by their original names, independently
   of list order. The panel and warning fixture explicitly rejects
   unexpected calls. The shipped order, CLI

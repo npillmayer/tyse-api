@@ -246,7 +246,7 @@ close the bindings and session and inspect the frozen pages. Replay
 retains the selected occurrences and source coverage without further
 preparation, production or formatting.
 
-TySE separately checks [error locations](../../tyse/internal/extensions/errors.go),
+TySE separately checks [error locations](../../tyse/internal/typeset/extension_failure_test.go),
 [job isolation](../../tyse/internal/typeset/probe_isolation_test.go)
 and [PDF publication](../../tyse/internal/typeset/probe_pdf_test.go)
 with private test callbacks. Its [renderer](../../tyse/internal/typeset/render.go)

@@ -1,11 +1,14 @@
 # Extension calls with named content slots
 
-**Design proposal for `tyse-api` and `tyse-starlark`.** A typesetter chooses
-which elements invoke which extensions. A shared service in `tyse-api`
-binds those occurrences to prepared content. One Starlark formatter
-adapter can then serve many different signatures. The packages
-`tyse-api/signature` and `tyse-api/extensions`, along with
-`Module.BlockFormatter`, `blocks` and `r.args`, are proposed here.
+**The Go service and Starlark formatter bridge are implemented.** A typesetter
+chooses which elements invoke which extensions. The shared
+[Go service](../extensions/README.md) binds those occurrences to prepared
+content. TySE and the independent book client use it. The
+[Starlark bridge](../../tyse-starlark/blocks.go) uses `Module.BlockFormatter`,
+`blocks` and `r.args` to serve different signatures through one adapter.
+The [authored page tests](../../tyse-starlark/authored_test.go) exercise
+the bridge through the service on styled HTML. See the
+[results for all five proofs](EXT-CALL-PLAN.md#stage-7-results).
 The [discussion snapshot](EXT-CALL-INTERF.md) records the broader alternatives.
 
 ## Which decisions belong to an extension?
@@ -52,11 +55,11 @@ to the typesetter.
   A finished box is a result of layout. The [standalone fixed-box API](../compose/block.go)
   remains available to Go clients.
 
-The [existing adapter](../../tyse-starlark/formatter.go) takes a gap in CSS
-pixels and exposes `r.params.gap` as a length. Preserve that behaviour in
-`TwoBlockFormatter()`, including its validation and existing scripts. The
-new interface has no `params` field. A constant spacer can use a script
-length. For a varying gap, first establish what the supported CSS can
+The [compatibility entry point](../../tyse-starlark/formatter.go)
+`TwoBlockFormatter()` takes a gap in CSS pixels and exposes
+`r.params.gap` as a length. Its validation and existing scripts are
+unchanged. `BlockFormatter()` has no `params` field. A constant spacer can
+use a script length. For a varying gap, first establish what the supported CSS can
 express and whether the formatter needs a resolved distance from the host.
 If it does, specify that particular measurement, its owner, units and point
 of resolution against a real layout case. This proposal assumes no new CSS
@@ -115,14 +118,14 @@ empty paragraph still consumes one and must survive composition.
 | `one(heading), one_or_more(entries)` | 4 | `heading [0,1)`, `entries [1,4)` |
 | `one(term), one(definition)` | 3 | Error at the first surplus child |
 
-### Proposed Go boundary
+### Go boundary
 
 Consider a formatter for a heading followed by a list of entries. One
 host has a heading and three paragraphs. **The signature says what to
 expect. The slot mapping says where to find it. The arguments are the
 prepared blocks in the current request.**
 
-**1. The author declares the signature once.** The proposed
+**1. The author declares the signature once.** The
 `tyse-api/signature` package validates and copies the role declarations.
 This step needs no document.
 
@@ -137,7 +140,7 @@ if err != nil {
 ```
 
 **2. The extension service assigns positions once per occurrence.**
-The proposed `tyse-api/extensions` package collects the participating
+The `tyse-api/extensions` package collects the participating
 children in source order. It retains their source identities and passes
 only the count to the signature.
 
@@ -189,7 +192,7 @@ to find the children in the document again.
 
 ### The service and the formatter factory
 
-The proposed `tyse-api/extensions` package needs only two operations from
+The `tyse-api/extensions` package needs only two operations from
 a formatter implementation. A Go author can supply them directly.
 `Module.BlockFormatter()` supplies them for a script.
 
@@ -255,7 +258,8 @@ blocks together or make a formatter fragmentable.
 
 A trusted, already evaluated module supplies a frozen declaration and two
 callable exports. The declaration describes the input roles once. This
-example gives the glossary formatter a measured choice between row and
+example runs [unchanged in the integration test](../../tyse-starlark/testdata/glossary.star).
+It gives the glossary formatter a measured choice between row and
 stack. It reserves a 3 mm gutter in a row. The formatter owns that
 spacing rule, so the document supplies only the two styled paragraphs.
 
@@ -290,18 +294,21 @@ def compose_box(r):
                         r.layout_at(r.args.definition, right))
 ```
 
-A different module can declare `inputs = (blocks.one_or_more("entries"),)`.
+A [different module](../../tyse-starlark/testdata/entries.star) declares
+`inputs = (blocks.one_or_more("entries"),)`.
 Both exports can iterate over `r.args.entries`, even when it contains just
-one block. The same adapter handles both modules. There is no Go function
-specific to glossary entries or to the length of the sequence.
+one block. The [executable Go example](../../tyse-starlark/example_blocks_test.go)
+binds that script to two sections of different lengths. The same adapter
+handles the glossary and [a body with an optional note](../../tyse-starlark/testdata/note.star).
 
 ### From declaration to callback
 
-1. **Once per module**, the proposed `Module.BlockFormatter()` reads
-   `inputs`. Require a tuple of role declarations made with the `blocks`
-   constructors. Translate them into the shared signature and check
-   that `intrinsic` and `compose_box` are callable. The method returns a
-   checked factory. Each module in this first design defines one formatter.
+1. **Once per module**, set a positive `Config.MaxSteps` before calling
+   `Runtime.Eval`. Call [`Module.BlockFormatter()`](../../tyse-starlark/blocks.go)
+   on the frozen module. It reads the `inputs` tuple of `blocks`
+   declarations, builds the shared signature and checks that `intrinsic`
+   and `compose_box` are callable. It returns an `extensions.FormatterFactory`.
+   A module evaluated with the unlimited default cannot supply this factory.
    A Go formatter can construct its signature directly.
 2. **Once per occurrence**, the extension service binds the factory's
    signature. After production, `factory.NewFormatter(slots)` pairs the
@@ -321,9 +328,10 @@ specific to glossary entries or to the length of the sequence.
 | `intrinsic(r)` | Containing width, possibly zero | `r.intrinsic(item)` | Finite widths with `0 <= min_content <= max_content` |
 | `compose_box(r)` | Positive content width after resolving host edges | Measurement and `r.layout_at(item, width)` | One native box exactly as wide as the offer |
 
-Native measurement remains an optional Go capability. This first scripted
-adapter requires both exports, as [the current one](../../tyse-starlark/formatter.go)
-does. Either may run first or repeatedly. Recompute the decision for each
+Native measurement remains an optional Go capability. Both Starlark
+entry points require both exports. Only [`TwoBlockFormatter()`](../../tyse-starlark/formatter.go)
+exposes `r.params.gap`. Only `BlockFormatter()` exposes `r.args`.
+Either callback may run first or repeatedly. Recompute the decision for each
 offer. Use the existing length and [packing helpers](../../tyse-starlark/internal/formatter/geometry.go)
 for layout precision. Native execution verifies one intact result from
 this trial for every input, including empty blocks. Identical geometry
@@ -355,8 +363,8 @@ the call. The bridge translates the call for Starlark.**
 | Owner | Responsibility |
 | --- | --- |
 | [`tyse/internal/extensions`](../../tyse/internal/extensions/README.md) | TySE's official Go definitions, job selection, the meaning of `data-tyse` and other application attributes, and user-facing explanations of errors. |
-| `tyse-api/extensions` (proposed) | Reusable service for declaring occurrences, binding signatures, staging prepared arguments, managing callback execution and locating failures in the source. |
-| `tyse-api/signature` (proposed) | Immutable role declarations, count validation and range lookup. Both Go clients and the bridge use it. |
+| [`tyse-api/extensions`](../extensions/README.md) | Reusable service for declaring occurrences, binding signatures, staging prepared arguments, managing callback execution and locating failures in the source. |
+| [`tyse-api/signature`](../signature/signature.go) | Immutable role declarations, count validation and range lookup shared by Go clients and the Starlark bridge. |
 | [`tyse-api/compose`](../compose/hooks.go) | Native contracts, admission, capabilities, services and result validation. Existing request types stay unchanged. |
 | [`tyse-starlark`](../../tyse-starlark/README.md) | Script declaration syntax, module checks, factories, scoped views and conversion of script results to native widths and boxes. |
 | [`pagelayout`](../../pagelayout/README.md) and its content layer | Styled source identity, preparation, fitting and page selection. |
@@ -368,23 +376,24 @@ to import either new package.
 
 ### What moves out of `tyse/internal/extensions`?
 
-Split the [current runner](../../tyse/internal/extensions/README.md)
-by responsibility. These files identify where each part lives today.
+The [TySE adapter](../../tyse/internal/extensions/README.md) handles
+application policy. The [public service](../extensions/README.md) owns
+the reusable checks and binding operations.
 
-| Current code | Move to the API service | Keep in TySE |
+| Code | API service | TySE |
 | --- | --- | --- |
 | [`selection.go`](../../tyse/internal/extensions/selection.go) and [`definitions.go`](../../tyse/internal/extensions/definitions.go) | Check the implementation kind, required callbacks and whether a permitted direct child is a producer. | Choose shipped definitions, enabled names and which child producers a definition permits. Validate job options. |
-| [`markers.go`](../../tyse/internal/extensions/markers.go) and [`declarations.go`](../../tyse/internal/extensions/declarations.go) | Verify document identity, main-flow membership, ancestry and nesting. Collect children, bind roles and gather prefix declarations. | Recognise markers while loading HTML, resolve names, interpret application attributes and pass the selected occurrences to the service. |
-| [`arguments.go`](../../tyse/internal/extensions/arguments.go) | Recover whole prepared children through their parents. Verify each slot and preserve the exact handle for a nested producer. | Supply the prepared document. |
-| [`production.go`](../../tyse/internal/extensions/production.go) and [`binding.go`](../../tyse/internal/extensions/binding.go) | Run producers, substitute sequences, construct formatters, bind interiors and manage the execution and its cleanup as one batch. | Connect the returned bindings to pagination and close them before the session. |
-| [`errors.go`](../../tyse/internal/extensions/errors.go) and `Bindings.TrialError` | Preserve the cause and identify the operation, occurrence and offending slot or attribute when known. Map trial failures back by capability. | Explain the error in application terms, including any advice about command-line options. |
+| [`markers.go`](../../tyse/internal/extensions/markers.go) and [`declarations.go`](../extensions/declarations.go) | Verify document identity, main-flow membership, ancestry and nesting. Collect children, bind roles and gather prefix declarations. | Recognise markers while loading HTML, resolve names, interpret application attributes and pass the selected occurrences to the service. |
+| [`arguments.go`](../extensions/arguments.go) | Recover whole prepared children through their parents. Verify each slot and preserve the exact handle for a nested producer. | Supply the prepared document. |
+| [`production.go`](../extensions/production.go) and [`binding.go`](../extensions/binding.go) | Run producers, substitute sequences, construct formatters, bind interiors and manage the execution and its cleanup as one batch. | Connect the returned bindings to pagination and close them before the session. |
+| [`errors.go`](../extensions/errors.go) and `Bindings.TrialError` | Preserve the cause and identify the operation, occurrence and offending slot or attribute when known. Map trial failures back by capability. | Explain the error in application terms, including any advice about command-line options. |
 
-One change in ordering matters. Today `parseHost` obtains the formatter
-constructor and calls `checkDefinition` before `collectChildren`. Keep
-marker recognition early. The service can assign roles only **after**
-collection, and it can verify the actual arguments only **after**
-preparation. Counting raw HTML children in TySE would duplicate the
-service's work and could include suppressed elements.
+TySE resolves one marker at a time. An unknown or disabled name fails
+immediately. A selected definition can report an
+[`AttributeError`](../extensions/errors.go) so the service checks nesting
+before reporting an invalid attribute. The service then collects
+participating elements, assigns roles and records any prefix. It verifies
+the actual blocks after preparation. TySE never counts raw HTML children.
 
 The [renderer](../../tyse/internal/typeset/pagination.go) keeps ownership
 of the preparation session, pagination and delivery. The service exposes

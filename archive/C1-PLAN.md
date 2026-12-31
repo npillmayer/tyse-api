@@ -531,7 +531,7 @@ matched the [predictions](#expected-trials).
    `BindInterior` also needs the exact host used for extraction.
    The [article test](../internal/integration/labelled_document_test.go)
    knows the host's slot. TySE must find it by source using its existing
-   [wrapper traversal](../../tyse/internal/extensions/arguments.go).
+   [wrapper traversal](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/arguments.go).
 
 3. **Shared infrastructure.** The example reuses preparation,
    [layout with visible overflow](../internal/integration/columns_formatter_test.go),
@@ -553,13 +553,13 @@ keep the first application example to two ordinary divs.
 
 - Teach [selection](../../tyse/internal/extensions/selection.go) and
   [marker resolution](../../tyse/internal/extensions/markers.go) the
-  compiled name. Update CLI help. Reuse the [gap and child checks](../../tyse/internal/extensions/declarations.go)
+  compiled name. Update CLI help. Reuse the [gap and child checks](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/declarations.go)
   while preserving the existing nesting rule for warnings in columns.
 - [Stage the arguments](../../tyse/internal/extensions/admonition.go)
   as a formatter call. Before C2 only `columns` took that branch and
-  [binding](../../tyse/internal/extensions/binding.go) assigned
+  [binding](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/binding.go) assigned
   `equalColumns` to every panel. Choose the callback per declaration,
-  retain source locations for [forced breaks](../../tyse/internal/extensions/errors.go)
+  retain source locations for [forced breaks](https://github.com/npillmayer/tyse/blob/da76942b0d9f40c8966a125986919d76866fd22a/internal/extensions/errors.go)
   and keep the existing capability-based trial errors.
 - Exercise an enabled, disabled and malformed occurrence, then a
   wrapped article with a width change through TySE. Compare manual

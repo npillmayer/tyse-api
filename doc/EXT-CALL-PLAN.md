@@ -1,6 +1,7 @@
 # Implementing extension calls with named content slots
 
-**[All seven stages complete](#stage-7-results).** The
+**All seven implementation stages and the
+[consolidation stage](#8-consolidate-the-design-proofs) are complete.** The
 [extension call design](EXT-CALL-DESIGN.md) supports both use cases
 through one binding service. An independent Go typesetter supplies its
 own markup and callbacks. A Go application can also supply a trusted
@@ -15,6 +16,7 @@ Starlark formatter to arrange the same prepared children.
 | [5](#5-switch-tyse-to-the-service) | Switch TySE and remove the private runner's duplicate work. | Renderer, CLI and publication behaviour survive the move. |
 | [6](#6-implement-the-starlark-formatter-bridge) | Implement `Module.BlockFormatter()` and `r.args`. | Multiple signatures work through one adapter and existing scripts still pass. |
 | [7](#7-prove-scripted-layout-on-authored-content) | Run preselected scripts through the public service. | Native and scripted layouts agree on real prepared content across retries. |
+| [8](#8-consolidate-the-design-proofs) | Check the limits of the five proofs. | Each glossary rule is tested independently, incompatible slots fail, different formatters share a document and a later span can fail without page delivery. |
 
 The private TySE runner served as the reference through stage 4. TySE
 now uses the same service as the independent client. The bridge can be
@@ -421,8 +423,8 @@ selects the factory directly. No TySE dependency is needed.
   views identify the same inputs and the prefix appears exactly once.
   Changing the signature must require no new adapter or HTML parser.
 - [x] Fail a later host during declaration, extraction and a layout trial
-  in separate cases. Check the stage, source and underlying cause, and
-  that no partial result is published. Add an executable example and
+  in separate cases. Check the stage, source and underlying cause. Withhold
+  the failed batch or page candidate. Add an executable example and
   document the new and compatibility entry points.
 
 **Exit check.** Record the results against all five
@@ -431,8 +433,8 @@ Run the final checks below. Stop at an explicitly supplied factory.
 
 ### Stage 7 results
 
-The [test application](../../tyse-starlark/authored_test.go) selects one
-factory for every `section` in a document. It uses `Observations.Declare`,
+The [stage 7 tests](../../tyse-starlark/authored_test.go) use the same
+factory for every `section` in each document. They use `Observations.Declare`,
 `PrepareWithPrefixes` and `Declarations.Bind` before making page attempts.
 The [executable example](../../tyse-starlark/example_blocks_test.go)
 shows the same service with a small line fitter that needs no font files.
@@ -442,7 +444,7 @@ explains when to use each factory.
 | Design proof | Evidence |
 | --- | --- |
 | 1. Shared signatures | [Go ranges and arity errors](../signature/signature_test.go) and [Starlark declarations and requests](../../tyse-starlark/blocks_test.go) cover pairs, optional and repeated roles. Ambiguous roles and duplicates fail at definition time. A missing glossary definition fails before preparation at slot 1. |
-| 2. Occurrences and atomic failure | [`TestAuthoredRoles` and `TestAuthoredLaterFailure`](../../tyse-starlark/authored_test.go) exercise different counts in one document, suppression, an empty paragraph, anonymous text and a direct Go producer. The second section is identified at all three failure stages below. |
+| 2. Occurrences and failure boundaries | [`TestAuthoredRoles` and `TestAuthoredLaterFailure`](../../tyse-starlark/authored_test.go) exercise different counts in one document, suppression, an empty paragraph, anonymous text and a direct Go producer. The second section is identified at all three failure stages below. |
 | 3. Geometry, glyphs and lifetime | [`TestAuthoredGlossary`](../../tyse-starlark/glossary_test.go) matches the standalone native layout of the prepared paragraphs. [Execution tests](../../tyse-starlark/blocks_execution_test.go) reject foreign handles and omitted, duplicate or stale results. |
 | 4. Compatibility and reuse | The [two-block scripts](../../tyse-starlark/example_test.go) and all their previous checks pass. The [glossary](../../tyse-starlark/testdata/glossary.star), [entries](../../tyse-starlark/testdata/entries.star) and [optional note](../../tyse-starlark/testdata/note.star) run through one adapter and the same HTML selection code. |
 | 5. Independent Go application | [`TestIndependentClient`](../internal/integration/independent_client_test.go) runs the book client with its own markup and native controls. [Dependency checks](../internal/integration/dependencies_test.go) and the [TySE tests](#stage-5-results) preserve the service boundary, marker selection, diagnostics and renderer coverage. |
@@ -484,7 +486,7 @@ The application still supplies the script and factory explicitly. The
 TySE command has no Starlark dependency and the bridge tests have no
 TySE dependency. Discovery and scripted producers remain outside this plan.
 
-### Final results
+### Stage 7 verification
 
 Go 1.27.4 with `GOWORK=off` passed all 1,324 named cases in the ordinary
 suites and `go vet` in all three modules. All 1,050 named cases in the
@@ -508,6 +510,86 @@ The nine new Starlark cases comprise three tests, five subtests and
 one example. The example uses a fixed line height. The authored page
 tests use the Gentium Plus regular and bold faces.
 
+## 8. Consolidate the design proofs
+
+The [five design proofs](EXT-CALL-DESIGN.md#what-would-demonstrate-the-design)
+remain the acceptance criteria. The review found two defects and three
+gaps in the evidence. This stage keeps the existing module boundaries.
+
+- [x] **Correct the glossary row width (proof 3).**
+  [`TestGlossaryRoundedAdvance`](../../tyse-starlark/glossary_test.go)
+  reproduced a 64.00001 px row for a 64 px offer with the term “on” and
+  definition “A”. The [script](../../tyse-starlark/testdata/glossary.star)
+  now rounds the definition's origin after the term and 3 mm gutter,
+  just as `hbox` does. It uses that origin for both remaining space and
+  intrinsic bounds. The row now fits exactly. The native control agrees
+  on both tracks and all three glyphs after cleanup. The original
+  360, 160 and 360 px trials still match the table above and all 45
+  glyphs per page. The native width check and two-block scripts are unchanged.
+- [x] **Isolate the two layout decisions (proof 3).**
+  [`TestGlossaryBoundaries`](../../tyse-starlark/glossary_test.go) fixes
+  the term at 21 px. A 10 px definition isolates the one-third cutoff at
+  63 px. A 50 px definition isolates the minimum-width cutoff at
+  82.338585 px. Each case checks intrinsic bounds, placement and track
+  widths at the preceding `float32`, at equality and at the following
+  `float32`. The expected sequence is stack, row, row. Removing either
+  rule in a temporary copy failed only its own below-threshold case.
+  Making either comparison strict failed its equality case.
+- [x] **Reject incompatible mappings at the Starlark factory (proof 1).**
+  A direct Go caller could supply an absent optional block for a required
+  block or an empty tuple for a nonempty sequence.
+  [`Slots.Matches`](../signature/signature.go) checks the ordered role names
+  and cardinalities without binding again. Independently constructed
+  equivalent signatures match. The [bridge](../../tyse-starlark/internal/formatter/blocks.go)
+  checks once per occurrence. [Both callbacks](../../tyse-starlark/blocks_test.go)
+  return `compose.ErrInvalidContent` before script execution for an
+  incompatible mapping, even if the ranges happen to agree. The service
+  still checks prepared child identity and order.
+- [x] **Use different definitions in one document (proofs 2 and 4).**
+  [`TestAuthoredMixedFormatters`](../../tyse-starlark/mixed_test.go) uses
+  one resolver, preparation and binding for the glossary, a native Go
+  formatter with a 12 px inset, the optional note and the repeated entries.
+  At 360 and 160 px the glossary changes arrangement, the inset and
+  stacks retain their geometry rules and all eight paragraphs remain
+  in order. The resolver is part of the test application.
+- [x] **Fail after a selected span (proof 2).**
+  [`TestAuthoredLaterSpanFailure`](../../tyse-starlark/authored_test.go)
+  forces a page break before the second section. At 160 px its script
+  fails during composition. The error preserves the host, Go cause and
+  script traceback. The [paginator](../../pagelayout/document.go) retains
+  the first selected page, selects nothing for span 2 and returns a retry
+  state at page 2. An explicit 360 px retry fits just the remaining text.
+  The test application delivers zero pages on failure and both pages
+  in order after a complete wide run and successful cleanup.
+
+**Publication belongs to the application.** Declaration and binding each
+return a complete batch or none. A failed page attempt supplies no candidate.
+Selections are atomic per span. Earlier selections remain available to the
+caller. [TySE](../../tyse/internal/typeset/pagination.go) waits for complete
+pagination and successful cleanup before shipout. Its [publication tests](../../tyse/internal/typeset/probe_failure_test.go)
+exercise an incomplete later span with manual and project inputs. The
+[independent Go client](../internal/integration/independent_client_test.go)
+and dependency tests continue to cover proof 5. This stage adds no TySE
+definitions, script discovery or dependency on the bridge.
+
+### Consolidation verification
+
+Go 1.27.4 with `GOWORK=off` passed all 1,341 named cases and `go vet`
+in all three modules. The 17 additional cases comprise one API test and
+four Starlark tests with twelve subtests. No named case was skipped.
+The only previous case names that varied included the project alias
+test's selected font filename.
+
+| Module | Tests | Subtests | Examples | Ordinary total | Race total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `tyse-api` | 248 | 541 | 15 | 804 | 530 |
+| `tyse-starlark` | 117 | 134 | 7 | 258 | 258 |
+| `tyse` | 57 | 218 | 4 | 279 | Not run |
+
+The 788 cases under the race detector matched the ordinary results for
+the same packages. The [stage 7 TySE race measurement](#stage-7-verification)
+remains the most recent full application run.
+
 ## Verification
 
 Run from the `tyse-api` root with the sibling module replacements and
@@ -526,14 +608,20 @@ do
 done
 ```
 
-For the final race checks, use the
-[five-minute TySE timeout](../../tyse/doc/PDF-TEST-PLAN.md#full-race-suite).
-Keep these separate from routine stage checks.
+The consolidation race checks cover the API packages involved in the
+proofs and the full Starlark bridge.
 
 ```sh
 set -e
 export GOWORK=off
 go test -race -mod=readonly -count=1 ./signature ./extensions ./internal/integration
 go -C ../tyse-starlark test -race -mod=readonly -count=1 ./...
-go -C ../tyse test -race -mod=readonly -count=1 -timeout=5m ./...
+```
+
+Keep the full TySE race suite separate from routine stage checks.
+When running it, use the
+[five-minute timeout](../../tyse/doc/PDF-TEST-PLAN.md#full-race-suite).
+
+```sh
+GOWORK=off go -C ../tyse test -race -mod=readonly -count=1 -timeout=5m ./...
 ```

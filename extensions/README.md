@@ -88,9 +88,20 @@ all interiors pass the native checks, each factory receives the
 ranges to read the current request's `Items`. With no formatters,
 `Containers()` returns nil.
 
+If your factory also accepts direct Go calls, use
+[`slots.Matches(spec)`](../signature/signature.go) to check the ordered
+names and cardinalities. Compare `slots.Count()` with `len(r.Items)` on
+each callback. The service separately checks the identity and order
+of the prepared children.
+
 A failed bind returns no partial results. A fresh bind repeats production.
 Retrying a trial on a live binding reuses the same inputs and formatters.
 Serialize trials and use the borrowed services only during their callback.
 [Setup and trial errors](errors.go) retain their original causes. Setup
 can identify a forced break by its ancestry. Trial errors identify the
 exact formatter even when several occurrences share a name.
+
+[`Paginate`](../../pagelayout/document.go) retains completed spans if a
+later span fails. For whole-document output, wait for a successful return,
+`result.Complete()` and successful cleanup of the bindings and session
+before delivering any pages.

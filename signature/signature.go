@@ -107,14 +107,21 @@ func (s Spec) Bind(count int) (Slots, error) {
 	if count > n && (last == one || last == optional) {
 		return Slots{}, &ArityError{Slot: n}
 	}
-	return Slots{index: s.index, count: count}, nil
+	return Slots{spec: s, count: count}, nil
 }
 
 // Slots is an immutable mapping for one input count. Its zero value has
 // count zero and no declared roles.
 type Slots struct {
-	index map[string]int
+	spec  Spec
 	count int
+}
+
+// Matches reports whether Bind produced these slots from the same ordered
+// role names and cardinalities as spec. Independently constructed equivalent
+// signatures match. A zero Slots or Spec never matches.
+func (s Slots) Matches(spec Spec) bool {
+	return len(s.spec.roles) != 0 && slices.Equal(s.spec.roles, spec.roles)
 }
 
 // Count returns the number of inputs bound to all roles together.
@@ -124,13 +131,13 @@ func (s Slots) Count() int { return s.count }
 // optional role or empty repeated role has start == end and ok == true.
 // An unknown name returns 0, 0, false.
 func (s Slots) Range(name string) (start, end int, ok bool) {
-	i, ok := s.index[name]
+	i, ok := s.spec.index[name]
 	if !ok {
 		return 0, 0, false
 	}
 	// Every preceding role takes one slot, so the role index is also
 	// its start. Only the end of the last role varies across occurrences.
-	if i == len(s.index)-1 {
+	if i == len(s.spec.index)-1 {
 		return i, s.count, true
 	}
 	return i, i + 1, true

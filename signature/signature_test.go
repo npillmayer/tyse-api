@@ -98,6 +98,38 @@ func TestRanges(t *testing.T) {
 	}
 }
 
+func TestSlotsMatchSignature(t *testing.T) {
+	body, note := signature.One("body"), signature.Optional("note")
+	spec := newSpec(t, body, note)
+	equivalent := newSpec(t, body, note)
+	for _, count := range []int{1, 2} {
+		slots, err := spec.Bind(count)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slots.Matches(spec) || !slots.Matches(equivalent) {
+			t.Errorf("Bind(%d) lost its signature", count)
+		}
+		for _, other := range []signature.Spec{
+			{}, newSpec(t, body), newSpec(t, signature.One("title"), note),
+			newSpec(t, body, signature.One("note")), newSpec(t, body, signature.ZeroOrMore("note")),
+		} {
+			if slots.Matches(other) {
+				t.Errorf("Bind(%d) matched a different signature %+v", count, other)
+			}
+		}
+	}
+	var zero signature.Slots
+	if zero.Matches(spec) || zero.Matches(signature.Spec{}) {
+		t.Error("unbound slots matched a signature")
+	}
+	empty := newSpec(t, signature.Optional("body"))
+	slots, err := empty.Bind(0)
+	if err != nil || !slots.Matches(empty) {
+		t.Errorf("empty binding must retain its signature: %v", err)
+	}
+}
+
 func TestArityError(t *testing.T) {
 	first := signature.One("first")
 	pair := newSpec(t, first, signature.One("second"))

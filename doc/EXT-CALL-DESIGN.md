@@ -8,7 +8,8 @@ content. TySE and the independent book client use it. The
 `blocks` and `r.args` to serve different signatures through one adapter.
 The [authored page tests](../../tyse-starlark/authored_test.go) exercise
 the bridge through the service on styled HTML. See the
-[results for all five proofs](EXT-CALL-PLAN.md#stage-7-results).
+[results for all five proofs](EXT-CALL-PLAN.md#stage-7-results) and the
+[consolidation checks](EXT-CALL-PLAN.md#8-consolidate-the-design-proofs).
 The [discussion snapshot](EXT-CALL-INTERF.md) records the broader alternatives.
 
 ## Which decisions belong to an extension?
@@ -209,6 +210,15 @@ producers have succeeded. The same service handles both languages.
 Go clients that already supply their own containers and callbacks can
 continue using `compose` directly.
 
+For direct calls to `NewFormatter`, use slots bound to the factory's
+signature. [`slots.Matches(spec)`](../signature/signature.go) compares
+the ordered role names and cardinalities. Independently constructed
+equivalent signatures match. A range alone cannot tell a required block
+from an optional one that happens to be present. The Starlark factory
+checks the mapping once. If it is incompatible, either callback returns
+`compose.ErrInvalidContent` before running the script. The callback also
+checks the actual item count against the bound occurrence.
+
 ## Binding an authored occurrence
 
 The application passes the service the document and its observations in
@@ -245,8 +255,15 @@ use exactly the same service.
    `Close` method. A failure discards the batch.
 5. **Try layouts.** The application passes the interiors and executor to
    the paginator. Each formatter trial returns a complete, indivisible
-   arrangement. The paginator chooses which trial to accept. The
-   application closes the bindings before closing its preparation session.
+   arrangement. A failed page attempt supplies no candidate. The
+   [paginator](../../pagelayout/document.go) selects one complete span
+   at a time. If a later span fails, the result is incomplete and retains
+   earlier selections and the state for a retry while the session is live.
+6. **Publish the document.** Pagination delivers no pages itself. For
+   whole-document output, the application checks that pagination returned
+   no error and `result.Complete()` is true. It closes the bindings before
+   the preparation session on every exit. [TySE](../../tyse/internal/typeset/pagination.go)
+   passes the selected spans to shipout only after both closes succeed.
 
 The [authored arrangement restrictions](../../pagelayout/content/arrangement.go)
 still apply. Naming slots introduces no general DOM traversal, nested
@@ -271,12 +288,14 @@ def plan(r):
     a = r.intrinsic(r.args.term)
     b = r.intrinsic(r.args.definition)
     left = a.max_content
-    right = compose.remaining(r.width, left, gutter)
-    if (left > px(0) and 3 * left <= r.width and
-        right > px(0) and right >= b.min_content):
-        bounds = compose.widths(compose.extent(left, gutter, b.min_content),
-                                compose.extent(left, gutter, b.max_content))
-        return bounds, left, right
+    if left > px(0) and 3 * left <= r.width:
+        # Use the same rounded origin as hbox for the definition.
+        advance = compose.extent(left, gutter, px(0))
+        right = compose.remaining(r.width, advance, px(0))
+        if right > px(0) and right >= b.min_content:
+            bounds = compose.widths(compose.extent(advance, px(0), b.min_content),
+                                    compose.extent(advance, px(0), b.max_content))
+            return bounds, left, right
     bounds = compose.widths(max(a.min_content, b.min_content),
                             max(a.max_content, b.max_content))
     return bounds, r.width, None
@@ -293,6 +312,12 @@ def compose_box(r):
     return compose.hbox(term, compose.hspace(gutter),
                         r.layout_at(r.args.definition, right))
 ```
+
+The two cutoffs are inclusive. The term may take up to a third of the
+offer, and the remaining track must fit the definition's minimum width.
+`hbox` rounds the origin after each advance to layout precision. Using
+that same origin for both the remaining track and the intrinsic bounds
+keeps measurement and packing consistent even with a fractional gutter.
 
 A [different module](../../tyse-starlark/testdata/entries.star) declares
 `inputs = (blocks.one_or_more("entries"),)`.
@@ -353,7 +378,8 @@ first failed service call even if the script ignores it. Preserve its Go
 cause alongside the script traceback. Use the occurrence's capability to
 locate trial failures at the correct host. Report a bad signature at the
 module, a bad count at the source occurrence, and a bad prepared child at
-its slot. Reject the entire binding batch on failure.
+its slot. Declaration and binding each return a complete batch or none.
+A failed layout trial leaves the live bindings available for another offer.
 
 ## Module boundaries
 
@@ -364,7 +390,7 @@ the call. The bridge translates the call for Starlark.**
 | --- | --- |
 | [`tyse/internal/extensions`](../../tyse/internal/extensions/README.md) | TySE's official Go definitions, job selection, the meaning of `data-tyse` and other application attributes, and user-facing explanations of errors. |
 | [`tyse-api/extensions`](../extensions/README.md) | Reusable service for declaring occurrences, binding signatures, staging prepared arguments, managing callback execution and locating failures in the source. |
-| [`tyse-api/signature`](../signature/signature.go) | Immutable role declarations, count validation and range lookup shared by Go clients and the Starlark bridge. |
+| [`tyse-api/signature`](../signature/signature.go) | Immutable role declarations, count validation, slot compatibility and range lookup shared by Go clients and the Starlark bridge. |
 | [`tyse-api/compose`](../compose/hooks.go) | Native contracts, admission, capabilities, services and result validation. Existing request types stay unchanged. |
 | [`tyse-starlark`](../../tyse-starlark/README.md) | Script declaration syntax, module checks, factories, scoped views and conversion of script results to native widths and boxes. |
 | [`pagelayout`](../../pagelayout/README.md) and its content layer | Styled source identity, preparation, fitting and page selection. |
@@ -420,18 +446,23 @@ script discovery mechanism remain separate decisions.
 1. Bind a pair, a body with an optional note and a nonempty sequence in
    Go and Starlark using the same rules. Exercise one and several entries.
    Reject duplicate names, ambiguous roles and count errors before layout.
+   Reject incompatible slots passed directly to the script factory.
 2. Run two occurrences of the same formatter with different counts in
    one document. Check suppressed children, direct text, an empty child
-   and a permitted producer substitution. A failed later occurrence must
-   prevent any partial publication.
+   and a permitted producer substitution. A later failure must leave no
+   partial declarations, bindings or page candidate. At a span boundary,
+   verify that earlier selections survive, the failed span can be retried
+   and the application withholds delivery until the document succeeds.
 3. Use a styled term and definition at wide and narrow offers. Compare
    measured bounds and selected glyph placement with a native reference.
+   Check both cutoffs independently and a row with a rounded gutter.
    Alternate offers and exercise composition before measurement. Reject
    foreign or expired handles, omitted children and duplicate results.
 4. Keep the existing [two-block scripts](../../tyse-starlark/testdata)
    and their lifetime and integrity tests passing through the compatibility
    entry point. Prove a new signature requires no new Go adapter, HTML
    parser specific to that formatter or changes to the layout engine.
+   Use different script factories alongside a Go formatter in one document.
 5. Have an [independent Go client](../internal/integration/independent_client_test.go)
    identify occurrences using its own markup and use the public service
    for declaration and binding. Check that it gets the same prepared

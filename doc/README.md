@@ -8,6 +8,9 @@ fixed**. The chapters below follow those choices from source to output.
 For a first run, start with the [package and example index](../README.md).
 For the application as a whole, see [TySE's design](../../tyse/doc/DESIGN.md).
 
+The [extension call proposal](EXT-CALL-DESIGN.md) describes how Go and
+Starlark formatters could share named slots for prepared content.
+
 ## Reading order
 
 | Question | Design chapter | Example to follow |

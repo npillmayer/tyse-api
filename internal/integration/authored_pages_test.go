@@ -30,6 +30,11 @@ const authoredLineHeight = 29.296875 // CSS pixels for the pinned Gentium faces
 // Controls pass nil. The binding is the only change for a producer run.
 func authoredPageConfig(t *testing.T, run authoredRun, size authoredFrame, interiors []content.PreparedInterior) pagelayout.PaginationConfig {
 	t.Helper()
+	return run.paginationConfig(authoredPageCatalog(t, size), interiors)
+}
+
+func authoredPageCatalog(t *testing.T, size authoredFrame) *template.Catalog {
+	t.Helper()
 	markup := fmt.Sprintf(`<body><template id="sheet" data-type="page">
 <div style="width:520px;height:520px">
   <div style="position:fixed;flow-from:main;left:0;top:0;width:%dpx;height:%dpx"></div>
@@ -38,7 +43,7 @@ func authoredPageConfig(t *testing.T, run authoredRun, size authoredFrame, inter
 	if err != nil {
 		t.Fatal(err)
 	}
-	return run.paginationConfig(catalog, interiors)
+	return catalog
 }
 
 func (run authoredRun) paginationConfig(catalog *template.Catalog, interiors []content.PreparedInterior) pagelayout.PaginationConfig {

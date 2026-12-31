@@ -4,7 +4,10 @@ Use these Go packages to supply paragraphs, compose finished boxes for a
 document or try layouts in regions you supply.
 [Run the Go showcases](internal/integration/README.md#run-the-go-showcases)
 to see an admonition, two columns and a labelled block in styled HTML.
-These policies live in integration tests. The [TySE command](../tyse/README.md#content-extensions)
+Their [definitions](internal/integration/showcase_declarations_test.go)
+and [binding code](internal/integration/showcase_document_test.go) follow
+the [extension How-to](doc/EXT-CALL-HOWTO.md) and live in integration
+tests. The [TySE command](../tyse/README.md#content-extensions)
 ships no content extensions.
 
 To build your own typesetter, start with the
@@ -24,9 +27,9 @@ content moves from preparation to the selected pages.
 | Prepare a label, measure a paragraph, compose a panel or format a table | [`compose`](compose/README.md) | [Layout examples](compose/example_test.go) and [callbacks](compose/hook_example_test.go) |
 | Insert a finished chart between HTML paragraphs | [`content.LoadOptions.ResolveBox`](../pagelayout/content/README.md#insert-a-fixed-box-between-paragraphs) | [Bookshop example](internal/integration/paint_custom_document_test.go) and [rendered page](compose/testdata/proof/custom-document.svg) |
 | Reflow a warning that stays together | [`Container.DocumentBlock`](compose/README.md#reflow-a-warning-in-a-document) | [Runnable example](compose/document_example_test.go) and [side-by-side proof](compose/testdata/proof/responsive-document.svg) |
-| Arrange a marked HTML block's children at each candidate frame width | [`Container.BindInterior`](compose/README.md#arrange-authored-blocks-during-page-search) | [Two hosts, two gaps and a narrower second page](internal/integration/columns_document_example_test.go) |
+| Arrange a marked HTML block's children at each candidate frame width | [`extensions.FormatterFactory`](doc/EXT-CALL-HOWTO.md#51-declare-the-signature-and-build-one-formatter-per-host) | [Two hosts, two gaps and a narrower second page](internal/integration/columns_document_example_test.go) |
 | Decide whether a label fits beside its description | [Measure both prepared blocks](compose/README.md#arrange-a-label-and-description) | [Integration test](internal/integration/labelled_example_test.go) and [HTML input](internal/integration/testdata/showcases/labelled.html) |
-| Place a warning with a generated heading in one column | [`Execution.ProduceSequenceChild` and `Container.BindInterior`](compose/README.md#use-the-whole-warning-in-a-column) | [One producer, one panel and two pages](internal/integration/columns_warning_example_test.go) |
+| Place a warning with a generated heading in one column | [`extensions.Definition.DirectChild`](doc/EXTENSION-INTEGRATION.md#a-warning-in-a-column) | [One producer, one panel and two pages](internal/integration/columns_warning_example_test.go) |
 | Keep the first two paragraphs of an existing HTML warning together | [`Execution.ProduceInterior`](compose/README.md#return-the-authored-paragraphs) | [Runnable example](compose/sequence_example_test.go) and [measured page breaks](internal/integration/authored_keep_pages_test.go) |
 | Add a heading to an existing HTML warning and keep it with the first paragraph | [`PrepareWithPrefixes` and `ProduceInterior`](compose/README.md#keep-a-prepared-heading-with-the-first-paragraph) | [Runnable example](compose/admonition_example_test.go) and [three frames at two final widths](internal/integration/admonition_delivery_test.go) |
 | Supply a warning for an empty block and keep its heading with the first paragraph | [`KeepTogether` and `Paragraphs`](compose/README.md#let-a-warning-span-frames) | [Runnable example](compose/structure_example_test.go) and [three-frame proof](compose/testdata/proof/structured-document.svg) |

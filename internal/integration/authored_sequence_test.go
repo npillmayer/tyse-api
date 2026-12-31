@@ -59,6 +59,8 @@ func newAuthoredProduction(run authoredRun, seen authoredObservation) (authoredP
 	return authoredProduction{run, occurrences}, nil
 }
 
+// The direct compose controls exercise producer parameters and work limits.
+// In the showcase client the prepared prefix carries the title on its own.
 func newAuthoredProducer(host authoredHost, args []compose.Content) (authoredProducer, error) {
 	name, ok := authoredAttribute(host.src, "data-tyse")
 	title, hasTitle := authoredAttribute(host.src, "data-title")

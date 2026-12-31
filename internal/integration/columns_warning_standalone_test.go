@@ -199,14 +199,14 @@ func TestColumnsWarningSecondFailure(t *testing.T) {
 		t.Fatalf("expected two marked panels: %v", err)
 	}
 	pairs := []authoredObservation{seen, seen}
-	prefixes, err := seen.showcasePrefixes(doc)
+	declared, err := newShowcaseClient(t, doc).declare(t.Context(), seen)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := range pairs {
 		pairs[i].hosts = seen.hosts[2*i : 2*i+2]
 	}
-	run := prepareAuthoredContent(t, doc, prefixes...)
+	run := prepareAuthoredContent(t, doc, declared.Prefixes()...)
 	d := openColumnsDocument(t, run, seen)
 	occurrences := make([]authoredProducer, len(pairs))
 	for i, pair := range pairs {

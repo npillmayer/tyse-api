@@ -13,7 +13,8 @@ import (
 // This fixture has a single warning in the first slot.
 func columnWarningPrefix(t *testing.T, doc *content.Document, seen authoredObservation) content.ParagraphPrefix {
 	t.Helper()
-	prefixes, err := seen.showcasePrefixes(doc)
+	declared, err := newShowcaseClient(t, doc).declare(t.Context(), seen)
+	prefixes := declared.Prefixes()
 	if err != nil || len(prefixes) != 1 {
 		t.Fatalf("expected one warning prefix: %v", err)
 	}

@@ -7,10 +7,9 @@ import (
 	"github.com/npillmayer/pagelayout/content"
 	"github.com/npillmayer/pagelayout/paint"
 	"github.com/npillmayer/pagelayout/template"
-	"github.com/npillmayer/tyse-api/compose"
 )
 
-// TestColumnsDocumentExample runs the compose guide's document example.
+// TestColumnsDocumentExample binds both panels through the showcase client.
 // Both markers contain identical text. Their original groups and their
 // gaps distinguish the two occurrences even after the job closes.
 func TestColumnsDocumentExample(t *testing.T) {
@@ -18,14 +17,30 @@ func TestColumnsDocumentExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := prepareAuthored(t, doc)
-	groups := run.prepared.Groups()
+	client := newShowcaseClient(t, doc)
+	var traces columnTraces
+	client.columns.build = traces.newFormatter
+	job := client.open(t, seen)
+	traces.checkIdle(t, 2)
+	groups := job.prepared.Groups()
 	if len(seen.hosts) != 2 || len(groups) != 4 {
 		t.Fatal("expected two hosts with two groups each")
 	}
 
-	selected := paginateColumnsExample(t, run, seen)
-	run.seal(t) // Close the preparation session, keeping borrowed fonts live.
+	catalog := loadColumnSheets(t, columnReceiver("wide", 412, 87), columnReceiver("narrow", 272, 118))
+	span := job.singleSpan(t, catalog, columnsPageOrder("wide", "narrow"))
+	job.close(t)
+	selected := span.Selected()
+	// Check both offers to the second formatter independently of the winner.
+	var wide, narrow bool
+	for _, call := range traces[1].laidOut {
+		wide = wide || call.width == 196
+		narrow = narrow || call.width == 126
+	}
+	if !wide || !narrow {
+		t.Fatal("second occurrence did not retry at the narrower width")
+	}
+	t.Logf("page attempts=%d, formatter calls=%d and %d, loss=%d", span.Stats().Attempts, traces[0].layouts, traces[1].layouts, span.Selected().Loss().Info().Units)
 
 	// Only inspect the selected pages. WalkPage supplies page-local CSS
 	// positions including the frame origin (13,23) and the formatter's gap.
@@ -47,64 +62,4 @@ func TestColumnsDocumentExample(t *testing.T) {
 	if err != nil || !report.Complete() || len(report.CompletedPages()) != 2 || next != len(groups) {
 		t.Fatalf("incomplete delivery: %+v, %v", report, err)
 	}
-}
-
-// Keep the bindings and live execution local to page selection.
-func paginateColumnsExample(t *testing.T, run authoredRun, seen authoredObservation) *pagelayout.Sequence {
-	t.Helper()
-	var interiors []content.PreparedInterior
-	var bindings []compose.FormatterBinding
-	var traces columnTraces // Counts calls to the example's TwoColumns formatter.
-	for i := range seen.hosts {
-		host, err := seen.preparedHost(run, i)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Extract from this exact host, check the two divs and parse data-gap.
-		pair, err := declareColumns(host, traces.newFormatter)
-		if err != nil {
-			t.Fatal(err)
-		}
-		interior, err := pair.binding.Container.BindInterior(host.block)
-		if err != nil {
-			t.Fatal(err)
-		}
-		interiors = append(interiors, interior)
-		bindings = append(bindings, pair.binding)
-	}
-
-	// The parent fitter supplies child services during each callback.
-	execution, err := compose.NewExecution(compose.ExecutionConfig{Formatters: bindings})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := execution.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	catalog := loadColumnSheets(t, columnReceiver("wide", 412, 87), columnReceiver("narrow", 272, 118))
-	cfg := run.paginationConfig(catalog, interiors)
-	cfg.Containers = execution
-	cfg.Eligible = columnsPageOrder("wide", "narrow")
-	paginator, err := pagelayout.NewPagination(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := paginator.Paginate(t.Context(), paginator.InitialState())
-	if err != nil || !result.Complete() || len(result.Spans()) != 1 {
-		t.Fatalf("incomplete search: %v, %v", result.LastSearch().Outcome(), err)
-	}
-	span := result.Spans()[0]
-	// Check both offers to the second formatter independently of the winner.
-	var wide, narrow bool
-	for _, call := range traces[1].laidOut {
-		wide = wide || call.width == 196
-		narrow = narrow || call.width == 126
-	}
-	if !wide || !narrow {
-		t.Fatal("second occurrence did not retry at the narrower width")
-	}
-	t.Logf("page attempts=%d, formatter calls=%d and %d, loss=%d", span.Stats().Attempts, traces[0].layouts, traces[1].layouts, span.Selected().Loss().Info().Units)
-	return span.Selected()
 }

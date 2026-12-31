@@ -25,7 +25,7 @@ func labelledGap(src content.SourceInfo) (float32, error) {
 	return blockGap(src)
 }
 
-// Keep the exact handles for comparison with direct trials. Extracting from
+// This compose control keeps the exact handles for direct trials. Extracting from
 // the same host again would issue new scopes for those original blocks.
 func declareLabelled(h authoredHost) (arrangement, []compose.Content, error) {
 	gap, err := labelledGap(h.src)

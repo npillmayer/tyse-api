@@ -3,7 +3,11 @@
 [Run the Go tests](../../README.md#run-the-go-showcases) from the module
 root. [TestShowcaseInputs](../../showcase_inputs_test.go) loads the
 [guide template](pages.html), applies [content CSS](content.css) to
-each document and checks its declarations and plan.
+each document and runs the [showcase client](../../showcase_document_test.go)
+through declaration, preparation, binding and pagination. After closing
+the bindings and session it checks pages, glyph counts and formatter
+placements. Ordinary flow can paint the same number of glyphs as a
+formatter while placing them at different coordinates.
 
 | Document | What to look for |
 | --- | --- |

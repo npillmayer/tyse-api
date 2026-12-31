@@ -85,7 +85,8 @@ the layout and delivery assertions across both modules.
 | [TestOrdinaryMarkedHTML](../tyse/internal/typeset/extension_render_test.go) | Marked and unmarked HTML produce the same ordinary PDF in both modes. |
 | [TestProbeSelectionPermutations](../tyse/internal/extensions/selection_test.go) | Selecting private names in different orders enables exactly the requested set. |
 | [TestUnprefixedGroup](extensions/binding_test.go) | A producer groups three paragraphs without a prefix inside a three-slot formatter. |
-| [TestShowcaseInputs](internal/integration/showcase_inputs_test.go) | The API client loads the guide template and six documents with their stylesheet, checks marker order and declarations and plans each document. |
+| [TestShowcaseInputs](internal/integration/showcase_inputs_test.go) | The API client loads the guide template and six styled documents, checks marker order and binds the declared calls. After pagination and cleanup it checks the selected placements, page counts and painted glyph counts. |
+| [TestShowcaseBatch](internal/integration/showcase_document_test.go) | Two nested warnings share one job with a labelled block. A malformed final input stops the entire batch before production. |
 
 The old **enabled** PDFs are historical evidence. The API tests follow
 the actual showcase decisions through frozen paint. TySE follows its

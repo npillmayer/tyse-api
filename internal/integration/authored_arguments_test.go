@@ -77,14 +77,23 @@ func prepareAuthored(t *testing.T, doc *content.Document) authoredRun {
 // be prepared without introducing an owning link just for pagination.
 func prepareAuthoredContent(t *testing.T, doc *content.Document, prefixes ...content.ParagraphPrefix) authoredRun {
 	t.Helper()
+	run, err := tryPrepareAuthoredContent(t, doc, prefixes...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func tryPrepareAuthoredContent(t *testing.T, doc *content.Document, prefixes ...content.ParagraphPrefix) (authoredRun, error) {
+	t.Helper()
 	backend, calls := gentiumPreparation(t)
 	counter := &warningPreparer{Preparer: backend}
 	prepared, session, err := content.PrepareWithPrefixes(doc, counter, prefixes...)
 	if err != nil {
-		t.Fatal(err)
+		return authoredRun{}, err
 	}
 	trackAuthoredSession(t, session, calls)
-	return authoredRun{doc: doc, prepared: prepared, session: session, calls: calls, preparer: counter}
+	return authoredRun{doc: doc, prepared: prepared, session: session, calls: calls, preparer: counter}, nil
 }
 
 func trackAuthoredSession(t *testing.T, session *content.PreparationSession, calls *services) {

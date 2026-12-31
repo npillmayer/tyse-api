@@ -240,17 +240,47 @@ func TestAdmonitionPageControls(t *testing.T) {
 			}},
 		},
 	}
+	// Keep the direct production as an independent control of the same
+	// three layouts, including the four-unit work limit and exact inputs.
 	a, _ := admonitionProduction(t, story)
 	interiors, err := a.bind(t, t.Context(), 4, composeAdmonition)
 	if err != nil || len(interiors) != 1 {
 		t.Fatalf("expected one warning: %v", err)
 	}
 	h := checkAdmonitionHeading(t, a.run.prepared, a.occurrences[0].host)
-	selected := retainAuthoredPages(t, a.run, story, interiors)
+	control := retainAuthoredPages(t, a.run, story, interiors)
+	control.groups[h.Group.SourceIdentity()] = authoredPageGroup{"H", h}
+
+	doc, seen, err := observeAuthored(story.name, story.html)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newShowcaseClient(t, doc)
+	producer, calls := client.admonition, 0
+	client.admonition = compose.ProducerFunc(func(r compose.ProduceRequest) (compose.Content, error) {
+		calls++
+		if len(r.Inputs) != 3 || len(r.Parameters) != 0 {
+			t.Fatal("expected three authored paragraphs and a separate prepared prefix")
+		}
+		return producer.Produce(r)
+	})
+	job := client.open(t, seen)
+	if calls != 1 || len(job.bindings.Interiors) != 1 || job.bindings.Containers() != nil {
+		t.Fatal("expected one producer call, one interior and no formatter execution")
+	}
+	run := job.authoredRun
+	h = checkAdmonitionHeading(t, job.prepared, singleAuthoredHost(t, run, seen))
+	selected := authoredSelection{originalAuthoredSources(t, run, story), make(map[authoredFrame]*pagelayout.Sequence)}
 	selected.groups[h.Group.SourceIdentity()] = authoredPageGroup{"H", h}
+	for _, trial := range story.layouts {
+		catalog := authoredPageCatalog(t, trial.size)
+		selected.sequences[trial.size] = job.singleSpan(t, catalog, nil).Selected()
+	}
+	job.close(t)
 	want := [][]int{{219}, {120, 99}, {48, 113, 58}}
 	for i, trial := range story.layouts {
 		pages := selected.replay(t, trial)
+		compareAuthoredPages(t, "bound vs direct admonition", control.replay(t, trial), pages)
 		var counts []int
 		for _, page := range pages {
 			n := 0
@@ -262,6 +292,9 @@ func TestAdmonitionPageControls(t *testing.T) {
 		if !slices.Equal(counts, want[i]) {
 			t.Fatalf("frame %+v: painted %v glyphs, want %v", trial.size, counts, want[i])
 		}
+	}
+	if calls != 1 {
+		t.Fatalf("search or delivery repeated production, got %d calls", calls)
 	}
 	a.occurrences[0].checkCounts(t, 1, 1)
 }

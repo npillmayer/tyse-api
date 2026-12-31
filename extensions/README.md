@@ -13,6 +13,11 @@ Its [book policies](../internal/integration/testdata/book/book.go) use
 both a producer and a formatter. Its [page trials](../internal/integration/testdata/book/book_test.go)
 show how to prepare, bind and retry at different widths.
 
+[Run the three Go showcases](../internal/integration/README.md#run-the-go-showcases)
+to see [named formatter roles and a producer with a prefix](../internal/integration/showcase_declarations_test.go)
+in one [document client](../internal/integration/showcase_document_test.go).
+It also handles a producer inside either or both columns.
+
 ## What the application supplies
 
 1. Record each selected element's `content.SourceRef` in

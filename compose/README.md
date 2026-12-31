@@ -335,12 +335,12 @@ See [callback permissions and return rules](../doc/EXECUTION.md#what-a-callback-
 
 Give [the Go formatters](../internal/integration/columns_formatter_test.go)
 two prepared blocks and a 12 px gap. Use `NewContainerContent` and
-`Execution.Fill` to test a bounded region. Run the four examples for
+`Execution.Fill` to test a bounded region. Run the examples for
 columns and labels as [integration tests](../internal/integration/README.md#run-the-examples)
 from the module root with the [font fixtures](../internal/integration/README.md#font-fixtures).
 
 ```sh
-GOWORK=off go test -mod=readonly ./internal/integration -run '^Test(ColumnsExample|ColumnsDocumentExample|ColumnsWarningExample|LabelledExample)$' -count=1 -v
+GOWORK=off go test -mod=readonly ./internal/integration -run '^Test(ColumnsExample|ColumnsDocumentExample|ColumnsWarningExample|LabelledExample|LabelledDocumentExample)$' -count=1 -v
 ```
 
 In [`TestColumnsExample`](../internal/integration/columns_example_test.go),
@@ -379,6 +379,11 @@ and its position in reading order. Deliver the selected sequence with
 `Shipout` and [`paint.WalkPage`](../internal/integration/columns_document_example_test.go).
 
 ### Find an authored host
+
+The [showcase client](../internal/integration/showcase_document_test.go)
+uses [`extensions`](../extensions/README.md) to declare hosts and bind
+the whole job. The steps below describe the underlying `compose`
+operations for callers who need to work directly with the handles.
 
 1. Observe marked elements in `content.LoadOptions.ResolveBox` and return
    `layout.Box{}, false, nil` to leave the markup intact. Your application
@@ -470,8 +475,10 @@ across three pages. It reports `[1 5 7]` at a final width of 272 px and
 
 [`TestColumnsDocumentExample`](../internal/integration/columns_document_example_test.go)
 uses two marked hosts with identical text and different gaps. The
-[application checks](../internal/integration/columns_binding_test.go)
-require two direct `div` blocks per host and read `data-gap`.
+[resolver](../internal/integration/showcase_declarations_test.go)
+reads `data-gap` and supplies a factory with `left` and `right` roles.
+`Declarations.Bind` performs the following binding and registration
+steps. Compare the [direct control](../internal/integration/columns_document_fit_test.go).
 
 1. Pass the original children to `NewContainer`. Call `BindInterior`
    on the container with the exact host used for extraction. Stage one
@@ -516,7 +523,9 @@ panel. The formatter lays out both children completely at each offered width.
 [Graphviz source](../doc/diagrams/warning-in-columns.dot)
 
 In [`TestColumnsWarningExample`](../internal/integration/columns_warning_example_test.go),
-page one holds A alone. Page two holds the entire 556 × 356.265625 px row
+`DirectChild: "admonition"` on the columns definition lets `extensions`
+stage the warning and bind the panel. Page one holds A alone.
+Page two holds the entire 556 × 356.265625 px row
 and then B. The [wrapped article test](../internal/integration/wrapped_article_layout_test.go)
 also places a separate standalone warning in the same article.
 

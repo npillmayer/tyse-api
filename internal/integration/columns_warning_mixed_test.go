@@ -22,16 +22,7 @@ func mixedWarnings(t *testing.T) (authoredProduction, warningColumnFixture) {
 	}
 	first, pair := seen, seen
 	first.hosts, pair.hosts = seen.hosts[:1], seen.hosts[1:]
-	prefixes, err := seen.showcasePrefixes(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := pagelayout.Plan(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := prepareAuthoredContent(t, doc, prefixes...)
-	run.plan = plan
+	run, _ := newShowcaseClient(t, doc).prepare(t, seen)
 	single, err := newAuthoredProduction(run, first)
 	if err != nil {
 		t.Fatal(err)

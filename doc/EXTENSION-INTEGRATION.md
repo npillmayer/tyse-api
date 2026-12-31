@@ -25,8 +25,8 @@ its own source identity, prepared arguments and capability.
 | Marker | Required host and arguments | Application decision |
 | --- | --- | --- |
 | `admonition` | A `section` with a nonblank `data-title` and one or more participating direct `p` blocks | Generate a bold heading and keep it with all of the first paragraph. |
-| `columns` | A `div` with two direct blocks and `data-gap`. Each slot accepts an ordinary `div` or a marked admonition. | Use two equal tracks in a single row. |
-| `labelled` | A `div` with two ordinary direct `div` blocks and `data-gap` | Choose a row or stack by measuring the label and description. |
+| `columns` | A `div` with `data-gap`. The required `left` and `right` slots each accept an ordinary `div` or a marked admonition. | Use two equal tracks in a single row. |
+| `labelled` | A `div` with `data-gap`. The required `label` and `description` slots each take an ordinary direct `div`. | Choose a row or stack by measuring the label and description. |
 
 The gap is unsigned decimal digits in whole CSS pixels, including zero,
 exactly representable as a `float32`. Each occurrence has its own gap.
@@ -41,13 +41,25 @@ retains the original children. Routing, suppression and the repaired HTML
 tree determine which elements participate. An unknown marker or unsupported
 nesting fails [declaration](../internal/integration/showcase_declarations_test.go).
 
-The application plans the document, validates occurrences and declares
-any headings **before** shaping. The [example client](../internal/integration/admonition_prefix_test.go)
-calls `content.PrepareWithPrefixes` with the document, backend and the
-complete set of prefixes. The document session now owns the prepared
-headings and body paragraphs together.
+The [document client](../internal/integration/showcase_document_test.go)
+follows the [How-to](EXT-CALL-HOWTO.md#4-connect-the-host-application).
 
-[Argument extraction](../internal/integration/wrapped_article_test.go)
+1. Plan the document. Pass the observed references and the document's
+   `SourceID` to `extensions.Observations.Declare`. The resolver returns
+   one `extensions.Definition` per host. The service checks nesting and
+   binds each formatter's `signature.Spec` **before** shaping.
+2. Pass `calls.Prefixes()...` to `content.PrepareWithPrefixes`. The session
+   owns the prepared headings and body paragraphs together.
+3. Call `calls.Bind` once with the snapshot, session and fitting backend.
+   The service extracts the arguments, runs each producer once and
+   constructs one formatter per occurrence. Each factory checks the
+   ordered roles and cardinalities with `slots.Matches`. Both roles
+   are required singletons, so the callbacks use `r.Items[0]` and
+   `r.Items[1]` on every offer.
+4. Pass `bindings.Interiors` and `bindings.Containers()` to pagination.
+   Close the bindings before closing the session after the last trial.
+
+[Argument extraction](../extensions/arguments.go)
 follows the prepared residual root through ordinary static blocks.
 Every step must correspond to one direct normalised block. A host may
 sit under `main` and `article`. Their CSS edges reduce its offer. The
@@ -56,11 +68,12 @@ text between required blocks can introduce an unexpected argument.
 Inline splits, anonymous wrappers on the path, atomics, tables and
 positioned blocks are outside this profile.
 
-For each host, the application extracts every participating direct
+For each host, the service extracts every participating direct
 block from the same whole parent, once, in source order. The producer
 gets those `Content` handles as arguments. Inline styling such as
 `strong` remains inside its paragraph. An occurrence with identical
-text elsewhere has its own handles. See [the wrapped article](../internal/integration/wrapped_article_test.go)
+text elsewhere has its own handles. Compare the direct
+[wrapped article control](../internal/integration/wrapped_article_test.go)
 and [the supported host path](../../pagelayout/content/README.md#bind-an-authored-interior).
 
 ## The admonition
@@ -74,12 +87,12 @@ This section comes from [the catalogue example](../internal/integration/testdata
 </section>
 ```
 
-The title is decoded text. Its `ParagraphPrefix.Host` identifies the
-section. The heading copies the resolved section text style with weight
-700. The font mapping determines the face used. A standalone warning
-leaves `Parent` zero, even inside an article. The application passes the
-two original paragraphs to the producer. The prepared heading is
-available separately through the request services.
+The resolver supplies a `content.TextRequest` with decoded text and the
+resolved section style at weight 700. The font mapping determines the
+face used. The service sets `ParagraphPrefix.Host` to the section and
+leaves `Parent` zero for a standalone warning, even inside an article.
+The two original paragraphs become the producer's `r.Inputs`. The
+prepared heading is available separately through the request services.
 
 During `Execution.ProduceInterior`, the [example producer](../internal/integration/admonition_sequence_test.go)
 groups a prepared heading with the first paragraph. The following
@@ -148,15 +161,16 @@ puts the marked section directly inside the columns host. An unmarked
 `div` between the panel and the warning would make the warning a
 grandchild. It could no longer occupy the required slot.
 
-1. Set the prefix's `Host` to the section source and its `Parent` to the
-   panel source. This field records the panel's claim to the child.
-   The ordinary HTML parent remains a separate source fact.
-2. Extract the section from the whole panel and the paragraphs from
-   that exact section. [Production](../internal/integration/columns_warning_example_test.go)
-   calls `ProduceSequenceChild` with the same admonition callback.
-3. Put the **whole checked child** back in its original argument slot.
-   Pass both arguments to `NewContainer` and call `BindInterior` with
-   the panel. Only the panel gets an entry in `Interiors`.
+1. Set `DirectChild: "admonition"` on the columns definition. Observe
+   both markers. `Declare` checks the relationship and `Prefixes` sets
+   `Host` to the section source and `Parent` to the panel source.
+2. During `Bind`, [production](../extensions/production.go) uses the
+   section from that exact panel slot. It calls `ProduceSequenceChild`
+   with the same admonition callback used for a standalone warning.
+3. The service puts the **whole checked child** back in its original
+   slot. The [document example](../internal/integration/columns_warning_example_test.go)
+   receives just one entry in `Interiors` for the panel. The same rule
+   covers [warnings in both slots](../internal/integration/showcase_document_test.go).
 
 ![The producer groups the heading and authored paragraphs. Its whole result and the sibling become two inputs to a single panel binding.](diagrams/warning-in-columns.svg)
 
@@ -202,7 +216,12 @@ get the full width and the gap runs vertically. Both arrangements are
 indivisible. The threshold is a policy choice. It does not add padding
 to the reported intrinsic width.
 
-[The Go example](../internal/integration/labelled_example_test.go) uses
+In [TestLabelledDocumentExample](../internal/integration/labelled_example_test.go)
+two identical entries have different gaps. At 330 px a 12 px gap permits
+a row while a 20 px gap forces a stack. At 360 px both fit as rows.
+The same bindings reproduce the first result on returning to 330 px.
+
+The direct `TestLabelledExample` control uses
 Gentium Plus at 20 px, a 12 px gap and the same description with a
 minimum width of 112.12890625 px. Widths below are CSS pixels.
 
@@ -227,10 +246,13 @@ Different fonts or CSS edges can change the decision.
 
 [Graphviz source](diagrams/binding-lifetime.dot)
 
-In a [mixed article](../internal/integration/wrapped_article_layout_test.go),
-the client binds standalone warnings alongside panels with their own
-warning children. Ordinary ancestors can be shared. The bound subtrees
-must be disjoint.
+In the [article fixture](../internal/integration/testdata/showcases/article.html),
+the client binds a standalone warning alongside a panel with its own
+warning child. Ordinary ancestors can be shared. The bound subtrees
+must be disjoint. The [walkthrough test](../internal/integration/showcase_inputs_test.go)
+checks both pages, all 387 glyphs and the panel's 288 px first track.
+The [wrapped article control](../internal/integration/wrapped_article_layout_test.go)
+also exercises direct bindings under shared ancestors.
 
 The renderer installs the complete set of `PaginationConfig.Interiors`
 and supplies the formatter execution through `Containers`. The document

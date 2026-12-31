@@ -57,26 +57,10 @@ func columnsGap(src content.SourceInfo) (float32, error) {
 	return blockGap(src)
 }
 
-// Both examples use decimal integers in CSS pixels. Check the upper
-// bound before converting back because rounding can carry into 2^64.
-func blockGap(src content.SourceInfo) (float32, error) {
-	raw, err := showcaseAttribute(src, "data-gap")
-	if err != nil {
-		return 0, err
-	}
-	n, err := strconv.ParseUint(raw, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("%s: data-gap: %w", src.Source.Path, err)
-	}
-	gap := float32(n)
-	if gap >= 1<<64 || uint64(gap) != n {
-		return 0, fmt.Errorf("%s: data-gap %q loses precision in float32: %w", src.Source.Path, raw, strconv.ErrRange)
-	}
-	return gap, nil
-}
-
 type columnsFactory func(gap float32) compose.ContainerFormatter
 
+// Direct compose control for standalone panels and capability tests.
+// The document client uses pairFactory and Declarations.Bind.
 func declareColumns(h authoredHost, newFormatter columnsFactory) (arrangement, error) {
 	gap, err := columnsGap(h.src)
 	if err != nil {

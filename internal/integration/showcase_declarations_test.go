@@ -1,32 +1,128 @@
 package integration_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/npillmayer/pagelayout/content"
+	"github.com/npillmayer/tyse-api/compose"
+	"github.com/npillmayer/tyse-api/extensions"
+	"github.com/npillmayer/tyse-api/signature"
 )
 
-// This HTML vocabulary belongs to the example application. Observe markers
-// during loading, then validate the whole document before preparing any title.
-// Normalized block identity and mixed text are checked later by arguments.
-func (seen authoredObservation) showcasePrefixes(doc *content.Document) ([]content.ParagraphPrefix, error) {
-	if !seen.document.Valid() || seen.document != doc.SourceID() {
-		return nil, errAuthoredDocument
+// Each formatter takes two required roles in source order. The factory
+// holds the parsed gap for one occurrence. Only Bind constructs the callback.
+type pairFactory struct {
+	spec  signature.Spec
+	gap   float32
+	build func(float32) compose.ContainerFormatter
+}
+
+func (f pairFactory) Signature() signature.Spec { return f.spec }
+
+func (f pairFactory) NewFormatter(slots signature.Slots) compose.ContainerFormatter {
+	if !slots.Matches(f.spec) {
+		return nil
 	}
-	var prefixes []content.ParagraphPrefix
-	for _, src := range seen.hosts {
-		q, err := showcaseHost(doc, src)
+	// Two One roles always occupy Items[0] and Items[1], respectively.
+	// The callbacks read those positions afresh on every trial.
+	return f.build(f.gap)
+}
+
+type showcaseClient struct {
+	doc               *content.Document
+	columns, labelled pairFactory
+	admonition        compose.ContentProducer
+}
+
+func newShowcaseClient(t *testing.T, doc *content.Document) showcaseClient {
+	t.Helper()
+	pair := func(first, second string, build func(float32) compose.ContainerFormatter) pairFactory {
+		t.Helper()
+		spec, err := signature.New(signature.One(first), signature.One(second))
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", src.Source.Name, err)
+			t.Fatal(err)
 		}
-		if q.Host.NodeID != 0 {
-			prefixes = append(prefixes, q)
+		return pairFactory{spec: spec, build: build}
+	}
+	return showcaseClient{
+		doc:     doc,
+		columns: pair("left", "right", equalColumns),
+		labelled: pair("label", "description", func(gap float32) compose.ContainerFormatter {
+			return LabelledBlock{Gap: gap}
+		}),
+		admonition: compose.ProducerFunc(composeAdmonition),
+	}
+}
+
+// The observer keeps extra source facts for the independent controls.
+// Declare needs only identities and supplies fresh facts to the resolver.
+func (c showcaseClient) declare(ctx context.Context, seen authoredObservation) (extensions.Declarations, error) {
+	observations := extensions.Observations{Document: seen.document}
+	for _, src := range seen.hosts {
+		observations.Hosts = append(observations.Hosts, src.Source)
+	}
+	return observations.Declare(ctx, c.doc, c.resolve)
+}
+
+// The client owns the HTML vocabulary. Declare checks nesting and formatter
+// arity and assigns the host and parent of each generated paragraph.
+func (c showcaseClient) resolve(src content.SourceInfo) (extensions.Definition, error) {
+	name, err := showcaseAttribute(src, "data-tyse")
+	def := extensions.Definition{Name: name, Attribute: "data-tyse"}
+	if err != nil {
+		return def, err
+	}
+	childTag := "div"
+	switch name {
+	case "admonition":
+		if src.Name != "section" {
+			return def, fmt.Errorf("expected a section")
+		}
+		title, err := admonitionTitle(src)
+		if err != nil {
+			return def, &extensions.AttributeError{Attribute: "data-title", Err: err}
+		}
+		def.Producer = c.admonition
+		def.Prefix, def.PrefixAttribute = title, "data-title"
+		childTag = "p"
+	case "columns", "labelled":
+		if src.Name != "div" {
+			return def, fmt.Errorf("expected a div")
+		}
+		gap, err := blockGap(src)
+		if err != nil {
+			return def, &extensions.AttributeError{Attribute: "data-gap", Err: err}
+		}
+		factory := c.labelled
+		if name == "columns" {
+			factory = c.columns
+			def.DirectChild = "admonition"
+		}
+		factory.gap = gap
+		def.Formatter = factory
+	default:
+		return def, fmt.Errorf("unknown data-tyse value %q", name)
+	}
+
+	children, err := authoredChildren(c.doc, src)
+	if err != nil {
+		return def, err
+	}
+	if def.Producer != nil && len(children) == 0 {
+		return def, fmt.Errorf("expected at least one direct p")
+	}
+	for _, child := range children {
+		// Marked children get their own host and nesting checks in source order.
+		if _, marked := authoredAttribute(child, "data-tyse"); !marked && child.Name != childTag {
+			return def, fmt.Errorf("expected a direct %s at %s", childTag, child.Source.Path)
 		}
 	}
-	return prefixes, nil
+	return def, nil
 }
 
 // Only unqualified attributes that survived HTML repair are visible here.
@@ -44,68 +140,59 @@ func showcaseAttribute(src content.SourceInfo, key string) (string, error) {
 	return value, nil
 }
 
-func showcaseHost(doc *content.Document, src content.SourceInfo) (content.ParagraphPrefix, error) {
-	var q content.ParagraphPrefix
-	name, err := showcaseAttribute(src, "data-tyse")
+// Both examples use decimal integers in CSS pixels. Check the upper
+// bound before converting back because rounding can carry into 2^64.
+func blockGap(src content.SourceInfo) (float32, error) {
+	raw, err := showcaseAttribute(src, "data-gap")
 	if err != nil {
-		return q, err
+		return 0, err
 	}
-	if src.Source.NodeID == src.BranchRoot {
-		return q, fmt.Errorf("%s: data-tyse on the main flow root", src.Source.Path)
+	n, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s: data-gap: %w", src.Source.Path, err)
 	}
+	gap := float32(n)
+	if gap >= 1<<64 || uint64(gap) != n {
+		return 0, fmt.Errorf("%s: data-gap %q loses precision in float32: %w", src.Source.Path, raw, strconv.ErrRange)
+	}
+	return gap, nil
+}
 
-	// Ordinary wrappers around a document host are fine. Inside a marked
-	// host the only permitted call is a direct warning in a columns panel.
-	var parent content.SourceRef
-	for id := src.Parent; id != src.BranchRoot; {
-		outer, ok := doc.NodeSource(id)
-		if !ok {
-			return q, fmt.Errorf("%s: missing ancestor %d", src.Source.Path, id)
+func TestShowcaseSignatures(t *testing.T) {
+	client := newShowcaseClient(t, nil)
+	for _, tc := range []struct {
+		factory       extensions.FormatterFactory
+		first, second string
+	}{
+		{client.columns, "left", "right"},
+		{client.labelled, "label", "description"},
+	} {
+		slots, err := tc.factory.Signature().Bind(2)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if marker, marked := authoredAttribute(outer, "data-tyse"); marked {
-			if marker != "columns" || name != "admonition" || id != src.Parent {
-				return q, fmt.Errorf("%s: unsupported data-tyse nesting of %q in %q", src.Source.Path, name, marker)
+		for i, name := range []string{tc.first, tc.second} {
+			if start, end, ok := slots.Range(name); !ok || start != i || end != i+1 {
+				t.Fatalf("expected %q at slot %d, got [%d,%d), found %t", name, i, start, end, ok)
 			}
-			parent = outer.Source
-			break
 		}
-		id = outer.Parent
-	}
 
-	switch name {
-	case "admonition":
-		q, err = admonitionPrefix(doc.SourceID(), src)
-		q.Parent = parent
-	case "columns":
-		_, err = columnsGap(src)
-	case "labelled":
-		_, err = labelledGap(src)
-	default:
-		err = fmt.Errorf("%s: unknown data-tyse value %q", src.Source.Path, name)
-	}
-	if err != nil {
-		return content.ParagraphPrefix{}, err
-	}
-	children, err := authoredChildren(doc, src)
-	if err != nil {
-		return content.ParagraphPrefix{}, err
-	}
-	tag := "div"
-	if name == "admonition" {
-		tag = "p"
-		if len(children) == 0 {
-			return content.ParagraphPrefix{}, fmt.Errorf("%s: expected at least one direct p", src.Source.Path)
-		}
-	} else if len(children) != 2 {
-		return content.ParagraphPrefix{}, fmt.Errorf("%s: expected two direct blocks, got %d", src.Source.Path, len(children))
-	}
-	for _, child := range children {
-		// Marked children get their own host and nesting checks in source order.
-		if _, marked := authoredAttribute(child, "data-tyse"); !marked && child.Name != tag {
-			return content.ParagraphPrefix{}, fmt.Errorf("%s: expected a direct %s at %s", src.Source.Path, tag, child.Source.Path)
+		// The same two occupied positions can come from an incompatible
+		// definition. Check cardinality as well as ordered role names.
+		for _, roles := range [][]signature.Role{
+			{signature.One(tc.first), signature.Optional(tc.second)},
+			{signature.One(tc.second), signature.One(tc.first)},
+		} {
+			other, err := signature.New(roles...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrong, err := other.Bind(2)
+			if err != nil || tc.factory.NewFormatter(wrong) != nil {
+				t.Fatalf("%s/%s accepted incompatible slots: %v", tc.first, tc.second, err)
+			}
 		}
 	}
-	return q, nil
 }
 
 func TestShowcaseDeclarations(t *testing.T) {
@@ -135,8 +222,8 @@ func TestShowcaseDeclarations(t *testing.T) {
 		{"label host", `<section data-tyse="labelled"></section>`, "div"},
 		{"gap", strings.Replace(panel, "12", "12px", 1), "data-gap"},
 		{"label gap", strings.Replace(label, "12", "16777217", 1), "data-gap"},
-		{"missing block", columns + block + "</div>", "two direct"},
-		{"extra block", labelled + block + block + block + "</div>", "two direct"},
+		{"missing block", columns + block + "</div>", "missing input"},
+		{"extra block", labelled + block + block + block + "</div>", "surplus input"},
 		{"plain section", columns + "<section>" + p + "</section>" + block + "</div>", "direct div"},
 		{"wrong label", labelled + p + block + "</div>", "direct div"},
 		{"indirect warning", columns + "<div><article>" + warning + "</article></div>" + block + "</div>", "nesting"},
@@ -144,6 +231,7 @@ func TestShowcaseDeclarations(t *testing.T) {
 		{"warning in warning", start + warning + "</section>", "nesting"},
 		{"panel in warning", start + panel + "</section>", "nesting"},
 		{"warning in label", labelled + block + warning + "</div>", "nesting"},
+		{"nesting before title", labelled + block + strings.Replace(warning, "Note", "", 1) + "</div>", "nesting"},
 		{"label in panel", columns + label + block + "</div>", "nesting"},
 		{"panel in label", labelled + panel + block + "</div>", "nesting"},
 		{"label in label", labelled + block + label + "</div>", "nesting"},
@@ -156,11 +244,31 @@ func TestShowcaseDeclarations(t *testing.T) {
 			if err != nil || len(seen.hosts) < 2 {
 				t.Fatalf("load: %v, hosts %d", err, len(seen.hosts))
 			}
-			got, err := seen.showcasePrefixes(doc)
+			got, err := newShowcaseClient(t, doc).declare(t.Context(), seen)
 			last := seen.hosts[len(seen.hosts)-1].Source
-			if got != nil || err == nil || !strings.Contains(err.Error(), last.Name) ||
-				!strings.Contains(err.Error(), last.Path) || !strings.Contains(err.Error(), tc.reason) {
-				t.Fatalf("expected %q at %s and no prefixes, got %v, %v", tc.reason, last.Path, got, err)
+			var failure *extensions.CallError
+			if !got.Empty() || len(got.Prefixes()) != 0 || !errors.As(err, &failure) ||
+				failure.Op != "declare" || failure.Source != last || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("expected %q at %s and no declarations, got %v, %v", tc.reason, last.Path, got, err)
+			}
+			attr := "data-tyse"
+			switch tc.name {
+			case "missing title", "blank title", "preformatted":
+				attr = "data-title"
+			case "gap", "label gap":
+				attr = "data-gap"
+			case "missing block", "extra block":
+				want := signature.ArityError{Slot: 1, Role: "right"}
+				if tc.name == "extra block" {
+					want = signature.ArityError{Slot: 2}
+				}
+				var arity *signature.ArityError
+				if !errors.As(err, &arity) || *arity != want || failure.Slot != want.Slot {
+					t.Fatalf("expected %v, got %v", &want, err)
+				}
+			}
+			if failure.Attribute != attr {
+				t.Fatalf("expected error at %s, got %v", attr, err)
 			}
 		})
 	}
@@ -169,7 +277,7 @@ func TestShowcaseDeclarations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, err := seen.showcasePrefixes(doc); err != nil || got != nil {
+		if got, err := newShowcaseClient(t, doc).declare(t.Context(), seen); err != nil || !got.Empty() || got.Prefixes() != nil {
 			t.Fatalf("unmarked section produced %v, %v", got, err)
 		}
 	})
@@ -182,7 +290,7 @@ func TestShowcaseDeclarations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, err := seen.showcasePrefixes(other); got != nil || !errors.Is(err, errAuthoredDocument) {
+		if got, err := newShowcaseClient(t, other).declare(t.Context(), seen); !got.Empty() || err == nil || !strings.Contains(err.Error(), "original document") {
 			t.Fatalf("foreign observations produced %v, %v", got, err)
 		}
 	})
@@ -191,7 +299,7 @@ func TestShowcaseDeclarations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, err := seen.showcasePrefixes(doc); got != nil || err == nil || !strings.Contains(err.Error(), "root") {
+		if got, err := newShowcaseClient(t, doc).declare(t.Context(), seen); !got.Empty() || err == nil || !strings.Contains(err.Error(), "root") {
 			t.Fatalf("expected root diagnostic, got %v, %v", got, err)
 		}
 	})
@@ -203,7 +311,8 @@ func TestShowcaseDeclarations(t *testing.T) {
 		if err != nil || len(seen.hosts) != 2 || len(doc.Branches("notes")) != 1 {
 			t.Fatalf("expected two hosts and one routed note: %v", err)
 		}
-		got, err := seen.showcasePrefixes(doc)
+		calls, err := newShowcaseClient(t, doc).declare(t.Context(), seen)
+		got := calls.Prefixes()
 		if err != nil || len(got) != 1 || got[0].Host != seen.hosts[1].Source || got[0].Parent != (content.SourceRef{}) {
 			t.Fatalf("expected a standalone heading: %v, %v", got, err)
 		}
@@ -228,7 +337,7 @@ func TestShowcaseAttributes(t *testing.T) {
 				break
 			}
 		}
-		if got, err := seen.showcasePrefixes(doc); got != nil || err == nil || !strings.Contains(err.Error(), "repeated "+key) {
+		if got, err := newShowcaseClient(t, doc).resolve(*host); err == nil || !strings.Contains(err.Error(), "repeated "+key) {
 			t.Fatalf("duplicate %s: %v, %v", key, got, err)
 		}
 	}

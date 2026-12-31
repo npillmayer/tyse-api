@@ -24,21 +24,35 @@ or the [Hebrew fixture checksum](fixtures_test.go).
 
 ## Run the Go showcases
 
-The [example client](showcase_declarations_test.go) reads `data-tyse`,
-`data-title` and `data-gap` and validates the marked hosts before
-preparing headings. Your Go application can choose its own vocabulary
-and callbacks. These tests use the engines and fonts listed above and
-run without a TySE checkout. The command ships none of these policies.
+The [example client](showcase_declarations_test.go) uses the public
+[extension API](../../doc/EXT-CALL-HOWTO.md) for all three policies.
+The tests use the engines and fonts listed above and run without a TySE
+checkout. The command ships none of these policies.
 
 ```sh
-GOWORK=off go test -mod=readonly ./internal/integration -run '^Test(ShowcaseInputs|ShowcaseDeclarations|ShowcaseAttributes)$' -count=1 -v
-GOWORK=off go test -mod=readonly ./internal/integration -run '^Test(AdmonitionPageControls|WrappedAdmonitionContinuation|ColumnsExample|ColumnsWarningExample|LabelledExample)$' -count=1 -v
+GOWORK=off go test -mod=readonly ./internal/integration -run '^TestShowcase' -count=1 -v
+GOWORK=off go test -mod=readonly ./internal/integration -run '^Test(AdmonitionPageControls|ColumnsDocumentExample|ColumnsWarningExample|LabelledDocumentExample)$' -count=1 -v
 ```
 
-The first command checks the [HTML inputs](testdata/showcases/README.md)
-and declaration rules. The second runs selected layout cases. Read the
-[integration guide](../../doc/EXTENSION-INTEGRATION.md) for the expected
-measurements and page breaks.
+The first command checks the declarations, a mixed batch and the six
+[HTML inputs](testdata/showcases/README.md) through painting. The second
+shows how each policy behaves across different offers. Follow one job
+from source to page.
+
+1. [Observe](authored_arguments_test.go) marked elements during loading.
+2. [Resolve](showcase_declarations_test.go) `data-tyse`, `data-title` and
+   `data-gap` into a producer or a formatter factory. The two signatures
+   are `(left, right)` and `(label, description)`.
+3. [Prepare and bind](showcase_document_test.go) once. Pass the resulting
+   interiors and executor to each search, then close bindings and session.
+4. [Inspect the selected pages](showcase_inputs_test.go) against the
+   [recorded baseline](../../SHOWCASE-PLAN.md#measured-baseline).
+
+The [integration guide](../../doc/EXTENSION-INTEGRATION.md) explains
+the measurements and page breaks. For independent controls, run
+`TestColumnsExample` and `TestLabelledExample` to measure and fill
+standalone containers directly with `compose`. `TestAdmonitionPageControls`
+compares direct production with the shared binding service.
 
 | Policy | What the tests check |
 | --- | --- |
@@ -102,13 +116,13 @@ the same binding after a 120 px inset leaves no room in a 120 px frame.
 
 ## Run the examples
 
-Run the four integration examples to see measurements and page positions
+Run the integration examples to see measurements and page positions
 in the verbose log. These are Go tests with names starting with `Test`.
 Use the [package example commands](../../compose/README.md#run-a-go-example)
 for functions starting with `Example`.
 
 ```sh
-GOWORK=off go test -mod=readonly ./internal/integration -run '^Test(ColumnsExample|ColumnsDocumentExample|ColumnsWarningExample|LabelledExample)$' -count=1 -v
+GOWORK=off go test -mod=readonly ./internal/integration -run '^Test(ColumnsExample|ColumnsDocumentExample|ColumnsWarningExample|LabelledExample|LabelledDocumentExample)$' -count=1 -v
 ```
 
 | Task | Test | What to check |
@@ -116,6 +130,7 @@ GOWORK=off go test -mod=readonly ./internal/integration -run '^Test(ColumnsExamp
 | Compare equal and adaptive columns | [`TestColumnsExample`](columns_example_test.go) | At 272 px the equal layout keeps two tracks and the adaptive layout stacks the children. |
 | Bind two HTML panels | [`TestColumnsDocumentExample`](columns_document_example_test.go) | Look for x positions 13 and 225 on page one, then 13 and 159 on page two. |
 | Put a warning in one column | [`TestColumnsWarningExample`](columns_warning_example_test.go) | Page one holds A alone. Page two holds the whole row followed by B. |
+| Bind two labelled entries | [`TestLabelledDocumentExample`](labelled_example_test.go) | At 330 px, the two gaps give different layouts. At 360 px both entries fit as rows. |
 | Choose a row or stack for a label | [`TestLabelledExample`](labelled_example_test.go) | At 360 px “Requires” sits beside its description and “Operating system” sits above it. |
 
 ## Find a scenario

@@ -1,45 +1,31 @@
 package integration_test
 
-import (
-	"errors"
-	"testing"
+import "testing"
 
-	"github.com/npillmayer/pagelayout"
-	"github.com/npillmayer/pagelayout/content"
-	"github.com/npillmayer/tyse-api/compose"
-)
-
-// TestColumnsWarningExample places a generated warning in the first
-// column. The application recognizes the two markers and stages the
-// inner call before registering the outer formatter.
+// The columns definition admits an admonition in either slot. Bind produces
+// the warning before constructing the formatter. Only the panel enters flow.
 func TestColumnsWarningExample(t *testing.T) {
-	// Plan A, panel, B. Prepare the title with the panel as Parent and
-	// the section as Host. Extract both columns from that same panel.
-	f := preparePrefixedWarningColumns(t, columnsWarningStory(false, true))
-	occurrence, err := newAuthoredProducer(f.section, f.paragraphs)
+	story := columnsWarningStory(false, true)
+	doc, seen, err := observeAuthored(story.name, story.html)
 	if err != nil {
 		t.Fatal(err)
 	}
-	production, err := compose.NewExecution(compose.ExecutionConfig{
-		Services: []*compose.LayoutService{f.service},
-		Producers: []compose.ProducerBinding{
-			{Producer: occurrence.producer, Callback: compose.ProducerFunc(composeAdmonition)},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
+	job := newShowcaseClient(t, doc).open(t, seen)
+	if len(job.bindings.Interiors) != 1 {
+		t.Fatal("expected only the panel to have a document interior")
 	}
-	warning, err := production.ProduceSequenceChild(t.Context(), f.section.block, occurrence.producer)
-	if err := errors.Join(err, production.Close(), f.service.Close()); err != nil {
-		t.Fatal(err)
-	}
-
-	selected := paginateWarningExample(t, f, warning)
-	f.run.seal(t) // The frozen pages no longer need the preparation session.
-	pages := selected.Pages()
+	span := job.singleSpan(t, warningColumnCatalog(t), columnsPageOrder("wide", "narrow"))
+	job.close(t)
+	pages := span.Selected().Pages()
 	if len(pages) != 2 {
 		t.Fatalf("expected two pages, got %d", len(pages))
 	}
+	// Identify the original panel separately for the placement checks.
+	host, err := seen.preparedHost(job.authoredRun, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := columnHost{host: host, sources: originalAuthoredSources(t, job.authoredRun, story)}
 	f.storyPage(t, pages[0], "A")
 	row := f.storyPage(t, pages[1], "CB") // C is the whole panel.
 	size, ok := row.Info()
@@ -47,39 +33,4 @@ func TestColumnsWarningExample(t *testing.T) {
 		t.Fatalf("unexpected selected row: %+v", size)
 	}
 	t.Logf("Page 1 holds A alone. Page 2 holds the %g × %.6f px row followed by B.", size.Width, size.Height)
-}
-
-func paginateWarningExample(t *testing.T, f warningColumnFixture, warning compose.Content) *pagelayout.Sequence {
-	t.Helper()
-	gap, err := columnsGap(f.host.src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	columns, err := compose.NewContainer("columns", warning, f.right)
-	if err != nil {
-		t.Fatal(err)
-	}
-	panel, err := columns.BindInterior(f.host.block)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// The document fitter supplies child services during each trial.
-	formatting, err := compose.NewExecution(compose.ExecutionConfig{
-		Formatters: []compose.FormatterBinding{
-			{Container: columns, Callback: TwoColumns{Gap: gap}},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := formatting.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	cfg := f.run.paginationConfig(warningColumnCatalog(t), []content.PreparedInterior{panel})
-	cfg.Containers = formatting
-	cfg.Eligible = columnsPageOrder("wide", "narrow")
-	return selectAuthoredPages(t, cfg)
 }

@@ -7,32 +7,26 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/npillmayer/pagelayout"
 	"github.com/npillmayer/pagelayout/content"
 )
 
 // The extension can declare its title as soon as the application has
 // observed the marker and resolved the section's text style.
-func admonitionPrefix(doc content.SourceID, src content.SourceInfo) (content.ParagraphPrefix, error) {
-	name, _ := authoredAttribute(src, "data-tyse")
-	if name != "admonition" || src.Name != "section" {
-		return content.ParagraphPrefix{}, fmt.Errorf("%s: expected a section marked data-tyse=admonition", src.Source.Path)
-	}
+func admonitionTitle(src content.SourceInfo) (*content.TextRequest, error) {
 	title, err := showcaseAttribute(src, "data-title")
 	if err != nil {
-		return content.ParagraphPrefix{}, err
+		return nil, err
 	}
 	if strings.TrimSpace(title) == "" {
-		return content.ParagraphPrefix{}, fmt.Errorf("%s: expected a nonblank data-title", src.Source.Path)
+		return nil, fmt.Errorf("%s: expected a nonblank data-title", src.Source.Path)
 	}
 	if !src.HasTextStyle || src.TextStyle.WhiteSpace != "normal" {
-		return content.ParagraphPrefix{}, fmt.Errorf("%s: data-title requires a resolved style with normal white space", src.Source.Path)
+		return nil, fmt.Errorf("%s: data-title requires a resolved style with normal white space", src.Source.Path)
 	}
 	style := src.TextStyle
 	style.Weight = 700
-	return content.ParagraphPrefix{
-		Document: doc, Host: src.Source,
-		Text: content.TextRequest{Text: title, Style: style, Origin: content.GeneratedOrigin{Name: "admonition.title"}},
+	return &content.TextRequest{
+		Text: title, Style: style, Origin: content.GeneratedOrigin{Name: "admonition.title"},
 	}, nil
 }
 
@@ -48,7 +42,7 @@ func TestAdmonitionPrefixTitle(t *testing.T) {
 			t.Fatalf("expected one warning for %q: %v", tc.attr, err)
 		}
 		src := seen.hosts[0]
-		q, err := admonitionPrefix(seen.document, src)
+		q, err := admonitionTitle(src)
 		if tc.title == "" {
 			if err == nil || !strings.Contains(err.Error(), src.Source.Path) {
 				t.Fatalf("missing title diagnostic for %q: %v", tc.attr, err)
@@ -57,11 +51,11 @@ func TestAdmonitionPrefixTitle(t *testing.T) {
 		}
 		style := src.TextStyle
 		style.Weight = 700
-		if err != nil || q.Text.Text != tc.title || q.Text.Style != style {
+		if err != nil || q.Text != tc.title || q.Style != style {
 			t.Fatalf("expected decoded title and inherited style: %v", err)
 		}
 		src.HasTextStyle = false
-		if _, err := admonitionPrefix(seen.document, src); err == nil || !strings.Contains(err.Error(), src.Source.Path) {
+		if _, err := admonitionTitle(src); err == nil || !strings.Contains(err.Error(), src.Source.Path) {
 			t.Fatalf("expected a located error for an unresolved heading style: %v", err)
 		}
 	}
@@ -73,16 +67,7 @@ func prepareShowcases(t *testing.T, story authoredStory) (authoredRun, authoredO
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := pagelayout.Plan(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prefixes, err := seen.showcasePrefixes(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := prepareAuthoredContent(t, doc, prefixes...)
-	run.plan = plan
+	run, _ := newShowcaseClient(t, doc).prepare(t, seen)
 	return run, seen, run.preparer
 }
 

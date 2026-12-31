@@ -1,11 +1,65 @@
 package integration_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/npillmayer/css-box-layout/layout"
+	"github.com/npillmayer/pagelayout/content"
+	prep "github.com/npillmayer/pagelayout/preparation/typography"
 	"github.com/npillmayer/tyse-api/compose"
 )
+
+// Two otherwise identical entries have different gaps. At 330 px only
+// the first description fits beside its label. Retry both at 360 px.
+func TestLabelledDocumentExample(t *testing.T) {
+	entry := labelledMaterial{"Requires", 700, labelledWord}.html()
+	second := strings.Replace(entry, `data-gap="12"`, `data-gap="20"`, 1)
+	doc, seen, err := observeAuthored("labelled.html", authoredPrefix+entry+second+"</body>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := newShowcaseClient(t, doc).open(t, seen)
+	if len(job.bindings.Interiors) != 2 {
+		t.Fatal("expected a document interior for each entry")
+	}
+
+	// A caller can use the same bindings directly on the document fitter.
+	fitter, err := content.NewFitterWithInteriors(job.prepared, job.session, doc.Residual().Root, job.bindings.Interiors...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, width := range []float32{330, 360, 330} {
+		q := content.FitRequest{Width: width, Complete: true, Containers: job.bindings.Containers()}
+		all, err := content.Fit(t.Context(), job.prepared, job.session, fitter, q, prep.FittingAdapter())
+		if err != nil {
+			t.Fatal(job.bindings.TrialError(err))
+		}
+		if len(all) != 1 || !all[0].Complete() {
+			t.Fatalf("expected one complete layout at %g px", width)
+		}
+		entries := all[0].Fragment().SelectedRoot().Children()
+		if len(entries) != 2 {
+			t.Fatalf("expected two entries, got %d", len(entries))
+		}
+		for i, gap := range []float32{12, 20} {
+			info, _ := entries[i].Box().Info()
+			parts := entries[i].Interior().Children()
+			if info.Source != seen.hosts[i].Source || len(parts) != 3 {
+				t.Fatalf("entry %d lost its host or arrangement", i)
+			}
+			x, y := float32(76.640625+gap), float32(0)
+			if i == 1 && width == 330 {
+				x, y = 0, authoredLineHeight+gap
+			}
+			if parts[2].X != x || parts[2].Y != y {
+				t.Fatalf("entry %d at %g px: description at (%g,%g), want (%g,%g)", i, width, parts[2].X, parts[2].Y, x, y)
+			}
+			t.Logf("%g px, gap %g, description at (%g,%g)", width, gap, x, y)
+		}
+	}
+	job.close(t)
+}
 
 // TestLabelledExample runs the compose guide's example. Run with -v to
 // compare the measured inputs and the actual placements in CSS pixels.

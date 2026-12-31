@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/npillmayer/pagelayout"
 	"github.com/npillmayer/pagelayout/content"
 	"github.com/npillmayer/tyse-api/compose"
 )
@@ -59,16 +58,7 @@ func openWrappedDocument(t *testing.T) columnsDocument {
 	if err != nil || len(seen.hosts) != 5 {
 		t.Fatalf("expected a warning and two panel/child pairs: %v", err)
 	}
-	plan, err := pagelayout.Plan(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prefixes, err := seen.showcasePrefixes(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := prepareAuthoredContent(t, doc, prefixes...)
-	run.plan = plan
+	run, _ := newShowcaseClient(t, doc).prepare(t, seen)
 	return openColumnsDocument(t, run, seen)
 }
 

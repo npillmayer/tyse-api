@@ -919,6 +919,15 @@ three scripts and a native Go formatter in a single preparation. The
 [book client](../internal/integration/testdata/book/book.go) shows how
 to use only public packages from a separate module.
 
+For a complete Go example, [run the three showcases](../internal/integration/README.md#run-the-go-showcases).
+The [resolver](../internal/integration/showcase_declarations_test.go) reads
+each host's gap into a copy of the appropriate factory. Both signatures
+have two required roles, so after `slots.Matches` the callbacks can read
+positions 0 and 1 directly. Only `columns(left, right)` allows an
+`admonition` in either slot. `labelled(label, description)` takes ordinary
+blocks. The [document client](../internal/integration/showcase_document_test.go)
+uses the same `Declare`, `Prefixes` and `Bind` calls for all three.
+
 For work **inside TySE**, distinguish its private
 [definition list](../../tyse/internal/extensions/definitions.go) from
 the public [`extensions.Definition`](../extensions/declarations.go).

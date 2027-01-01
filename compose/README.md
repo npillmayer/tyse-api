@@ -494,6 +494,12 @@ steps. Compare the [direct control](../internal/integration/columns_document_fit
    Check completion before delivering the selected pages. The whole row
    can move to another page and be tried again at its new width.
 
+For a failed trial, use `errors.As` to recover the `*layout.ExtensionError`
+and pass it to `compose.TrialSlot`. If the first failure came from measuring
+or laying out an admitted child, the result gives its zero-based position
+in the original `r.Items`, even if the formatter ignored the service error.
+Other failures return `-1, false`.
+
 At a frame origin of (13, 23), the 412 px page with a 12 px gap places
 the paragraphs at x = 13 and 225. The 272 px page with a 20 px gap
 places them at x = 13 and 159.

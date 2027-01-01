@@ -375,11 +375,17 @@ Preserve the [execution rules](EXECUTION.md) and [runtime checks](../../tyse-sta
 Use the caller's context, a fresh thread and a finite interpreter step
 budget for each script call. Native work limits still apply. Keep the
 first failed service call even if the script ignores it. Preserve its Go
-cause alongside the script traceback. Use the occurrence's capability to
-locate trial failures at the correct host. Report a bad signature at the
-module, a bad count at the source occurrence, and a bad prepared child at
-its slot. Declaration and binding each return a complete batch or none.
+cause alongside the script traceback. Report a bad signature at the module,
+a bad count at the source occurrence, and a bad prepared child at its slot.
+Declaration and binding each return a complete batch or none.
 A failed layout trial leaves the live bindings available for another offer.
+
+[`Bindings.TrialError`](../extensions/errors.go) uses the formatter's
+capability to identify the host. If the first failure occurred while
+measuring or laying out an admitted child, [`compose.TrialSlot`](../compose/errors.go)
+supplies its original input position. Script errors before child access
+and invalid output after successful child layouts leave `CallError.Slot`
+at `-1`.
 
 ## Module boundaries
 

@@ -73,10 +73,10 @@ func (s *measurementScope) Intrinsic(c Content, q IntrinsicRequest) (layout.Intr
 	}
 	if children := i.run.children; children != nil {
 		if !finiteNonnegative(q.Width) {
-			return layout.IntrinsicWidths{}, i.run.fail(ErrInvalidRequest)
+			return layout.IntrinsicWidths{}, i.childResult(ordinal, ErrInvalidRequest)
 		}
 		w, err := children.Measure(i.run.ctx, ordinal, q.Width)
-		return w, i.run.fail(err)
+		return w, i.childResult(ordinal, err)
 	}
 	if c.data.block.Valid() {
 		w, err := content.MeasureBlock(i.run.ctx, c.data.block, q.Width, hookContainers{i.run})
@@ -127,7 +127,7 @@ func (s *layoutScope) Layout(c Content, q LayoutRequest) (Box, error) {
 	}
 	box, err := i.layoutItem(c, ordinal, q)
 	if err != nil {
-		return Box{}, i.run.fail(err)
+		return Box{}, i.childResult(ordinal, err)
 	}
 	i.run.receipts[c.data] = append(i.run.receipts[c.data], box)
 	i.run.issued = append(i.run.issued, box)

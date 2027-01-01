@@ -7,6 +7,7 @@ import (
 
 	"github.com/npillmayer/css-box-layout/layout"
 	"github.com/npillmayer/pagelayout/content"
+	"github.com/npillmayer/tyse-api/compose"
 	"github.com/npillmayer/tyse-api/signature"
 )
 
@@ -22,7 +23,7 @@ func (e *AttributeError) Error() string { return e.Err.Error() }
 func (e *AttributeError) Unwrap() error { return e.Err }
 
 // CallError locates a failure at one source occurrence. Attribute is empty
-// when unknown. Slot is zero-based, or -1 when no input is implicated.
+// when unknown. Slot is zero-based, or -1 when no slot could be identified.
 type CallError struct {
 	Op, Name  string
 	Source    content.SourceRef
@@ -122,13 +123,16 @@ func (d Declarations) SetupError(doc *content.Document, err error) error {
 	return err
 }
 
-// TrialError associates a formatter failure with its exact occurrence.
-// The same name can identify multiple hosts and independent executions.
+// TrialError locates a formatter failure by its capability. The resulting
+// [CallError] identifies the host and the original child slot reported by
+// [compose.TrialSlot], or -1 if unknown. Errors from other bindings and
+// unrelated errors pass through unchanged.
 func (b Bindings) TrialError(err error) error {
 	var failure *layout.ExtensionError
 	if errors.As(err, &failure) {
 		if src, ok := b.sources[failure.Capability]; ok {
-			return &CallError{Op: failure.Op, Name: failure.Capability.Name(), Source: src, Slot: -1, Err: err}
+			slot, _ := compose.TrialSlot(failure)
+			return &CallError{Op: failure.Op, Name: failure.Capability.Name(), Source: src, Slot: slot, Err: err}
 		}
 	}
 	return err

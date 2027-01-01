@@ -106,6 +106,15 @@ Serialize trials and use the borrowed services only during their callback.
 can identify a forced break by its ancestry. Trial errors identify the
 exact formatter even when several occurrences share a name.
 
+Pass a measurement or composition error to `b.TrialError(err)` and use
+`errors.As` to recover `*extensions.CallError`. If the first failure came
+from measuring or laying out an admitted child, `Slot` is its zero-based
+position in the host's original inputs. A failure inside a child producer's
+prepared sequence still points to that one slot. `Slot` stays `-1` when
+no child can be identified, including a formatter returning invalid output
+after successful child layouts. [The trial tests](binding_test.go) cover
+both cases and retry on the same bindings.
+
 [`Paginate`](../../pagelayout/document.go) retains completed spans if a
 later span fails. For whole-document output, wait for a successful return,
 `result.Complete()` and successful cleanup of the bindings and session

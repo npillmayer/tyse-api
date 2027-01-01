@@ -9,10 +9,11 @@ import (
 // An invocation owns one callback's list of admitted handles. The callback
 // gets a copy, so edits to its request cannot substitute new inputs.
 type invocation struct {
-	run    *hookRun
-	key    layout.Capability
-	inputs []Content
-	busy   bool
+	run        *hookRun
+	key        layout.Capability
+	inputs     []Content
+	busy       bool
+	failedSlot int // -1 unless the first failure belongs to an admitted authored child
 }
 
 // Only recursive use is a cycle. Expiry removes the key so a later
@@ -28,7 +29,7 @@ func (r *hookRun) enter(key layout.Capability, inputs []Content) (*invocation, e
 		return nil, r.fail(err)
 	}
 	r.active[key] = true
-	return &invocation{run: r, key: key, inputs: slices.Clone(inputs)}, nil
+	return &invocation{run: r, key: key, inputs: slices.Clone(inputs), failedSlot: -1}, nil
 }
 
 // An authored request has one source of child access. Check the original
@@ -106,6 +107,15 @@ func (i *invocation) authoredOrdinal(c Content) (int, bool) {
 	}
 	j := c.data.scope.ordinal
 	return j, j >= 0 && j < len(i.inputs) && i.inputs[j] == c
+}
+
+// Record the admitted ordinal only if this operation caused the run's first
+// failure. A reentrant call may already have failed while the child ran.
+func (i *invocation) childResult(ordinal int, err error) error {
+	if err != nil && i.run.children != nil && i.run.err == nil {
+		i.failedSlot = ordinal
+	}
+	return i.run.fail(err)
 }
 
 // All scoped operations, even Check, charge the shared budget. A nested

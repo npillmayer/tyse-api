@@ -107,6 +107,11 @@ func (r trial) fit(t *testing.T, w float32) ([]content.FitAlternative, error) {
 	return content.Fit(t.Context(), r.p, r.s, r.main, content.FitRequest{Complete: true, Width: w, Containers: r.Containers()}, r.backend)
 }
 
+func (r trial) measure(t *testing.T, w float32) (layout.IntrinsicWidths, error) {
+	t.Helper()
+	return r.main.MeasureIntrinsic(t.Context(), r.p, r.s, content.IntrinsicRequest{Width: w, Containers: r.Containers()}, r.backend)
+}
+
 func (r trial) complete(t *testing.T, w float32) {
 	t.Helper()
 	all, err := r.fit(t, w)
@@ -124,8 +129,7 @@ func TestFormatterDispatch(t *testing.T) {
 		t.Fatal("wrong number of bindings or eager layout")
 	}
 	r := j.trial(t, b)
-	_, err := r.main.MeasureIntrinsic(t.Context(), j.p, j.s, content.IntrinsicRequest{Width: 556, Containers: b.Containers()}, j.backend)
-	if err != nil {
+	if _, err := r.measure(t, 556); err != nil {
 		t.Fatal(err)
 	}
 	for i, f := range j.log.built {
@@ -170,7 +174,8 @@ func TestUnprefixedGroup(t *testing.T) {
 	}
 }
 
-func TestTrialError(t *testing.T) {
+func repeatedPanelTrial(t *testing.T) (trial, stagedCall) {
+	t.Helper()
 	pair := panel(section + section)
 	j := prepareJob(t, pair+pair)
 	_, hosts := j.stage(t)
@@ -185,19 +190,23 @@ func TestTrialError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		if err := b.Close(); err != nil {
 			t.Error(err)
 		}
-	}()
-	r := j.trial(t, b)
-	second := j.log.built[1]
+	})
+	return j.trial(t, b), hosts[1]
+}
+
+func TestTrialError(t *testing.T) {
+	r, host := repeatedPanelTrial(t)
+	second := r.log.built[1]
 	for _, cause := range []error{compose.ErrInvalidRequest, content.ErrIncompleteComposition, content.ErrOverlappingContent} {
 		second.fault = cause
 		all, err := r.fit(t, 556)
 		var at *CallError
 		var inner *layout.ExtensionError
-		if all != nil || !errors.As(b.TrialError(err), &at) || at.Source != hosts[1].decl.host || at.Name != "panel" ||
+		if all != nil || !errors.As(r.TrialError(err), &at) || at.Source != host.decl.host || at.Name != "panel" || at.Slot != -1 ||
 			!errors.As(at, &inner) || at.Op != inner.Op || !errors.Is(at, cause) || !errors.Is(at, err) ||
 			!errors.Is(second.layout.Check(), compose.ErrExpiredInvocation) {
 			t.Fatalf("expected %v at second host: %v", cause, err)
@@ -210,8 +219,68 @@ func TestTrialError(t *testing.T) {
 		t.Fatal(err)
 	}
 	foreign := &layout.ExtensionError{Capability: other, Op: "compose", Err: compose.ErrInvalidRequest}
-	if b.TrialError(foreign) != foreign || b.TrialError(context.Canceled) != context.Canceled || b.TrialError(nil) != nil {
+	if r.TrialError(foreign) != foreign || r.TrialError(context.Canceled) != context.Canceled || r.TrialError(nil) != nil {
 		t.Fatal("unrelated failure attributed to a panel")
+	}
+}
+
+func TestTrialErrorSlot(t *testing.T) {
+	r, host := repeatedPanelTrial(t)
+	other := r.bind(t) // Same document and sources, fresh capabilities.
+	cause := errors.New("heading failed")
+	cleanup := errors.New("cleanup failed")
+	for _, tc := range []struct {
+		op   string
+		slot int
+	}{
+		{"intrinsic", 1},
+		{"compose", 0},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			// A heading inside a produced sequence belongs to the whole
+			// direct child in the enclosing formatter's original slot.
+			item, _ := host.items[tc.slot].Info()
+			heading, ok := r.p.Prefix(item.Root)
+			if !ok {
+				t.Fatal("missing prepared heading")
+			}
+			r.backend.faultOwner, r.backend.fault = heading.Root(), cause
+			var err error
+			if tc.op == "intrinsic" {
+				var widths layout.IntrinsicWidths
+				widths, err = r.measure(t, 556)
+				if widths != (layout.IntrinsicWidths{}) {
+					t.Fatal("failed measurement returned widths", widths)
+				}
+			} else {
+				var all []content.FitAlternative
+				all, err = r.fit(t, 556)
+				if all != nil {
+					t.Fatal("failed layout returned alternatives")
+				}
+			}
+			r.backend.fault = nil
+			joined := errors.Join(err, cleanup)
+			var at *CallError
+			var inner *layout.ExtensionError
+			located := r.TrialError(joined)
+			if !errors.As(located, &at) || at.Source != host.decl.host || at.Name != "panel" || at.Op != tc.op || at.Attribute != "" {
+				t.Fatalf("want %s failure in second panel, got %v", tc.op, located)
+			}
+			if at.Slot != tc.slot {
+				t.Fatalf("got slot %d, want %d", at.Slot, tc.slot)
+			}
+			if at.Err != joined || !errors.As(at, &inner) || !errors.Is(at, cause) || !errors.Is(at, cleanup) {
+				t.Fatal("lost original trial or cleanup error", at)
+			}
+			if other.TrialError(joined) != joined {
+				t.Fatal("another binding claimed this failure")
+			}
+			if _, err := r.measure(t, 556); err != nil {
+				t.Fatal("measurement retry", err)
+			}
+			r.complete(t, 556)
+		})
 	}
 }
 

@@ -121,6 +121,21 @@ func (r *hookRun) result(ctx context.Context, err error) error {
 	return err
 }
 
+// Attach the slot after recovering any error the callback ignored. Keep the
+// service's own error unchanged while the callback is running.
+func (i *invocation) trialResult(err error) error {
+	err = i.run.result(i.run.ctx, err)
+	if err != nil && i.failedSlot >= 0 {
+		return &trialChildFailure{key: i.key, slot: i.failedSlot, cause: err}
+	}
+	// A callback may return the unwrapped cause of an earlier trial on this
+	// same capability. Keep that cause nested so its slot stays with it.
+	if _, reused := err.(*trialChildFailure); reused {
+		return errors.Join(err)
+	}
+	return err
+}
+
 func (r *hookRun) service(c Content) (*LayoutService, error) {
 	if !c.Valid() {
 		return nil, ErrInvalidContent
@@ -215,7 +230,7 @@ func (r *hookRun) compose(key layout.Capability, q layout.ContainerRequest) (out
 	}
 	defer i.expire()
 	out, err = b.Callback.Compose(ComposeRequest{Context: r.ctx, Items: slices.Clone(i.inputs), ContentWidth: q.Width, Services: &layoutScope{i}})
-	if err = r.result(r.ctx, err); err != nil {
+	if err = i.trialResult(err); err != nil {
 		return Box{}, err
 	}
 	// A formatter can try several widths. Each input must appear once
@@ -255,7 +270,7 @@ func (r *hookRun) measure(key layout.Capability, q layout.ContainerRequest) (out
 	}
 	defer i.expire()
 	out, err = provider.Intrinsic(MeasureRequest{Context: r.ctx, Items: slices.Clone(i.inputs), Width: q.Width, Services: &measurementScope{i}})
-	if err = r.result(r.ctx, err); err != nil {
+	if err = i.trialResult(err); err != nil {
 		return layout.IntrinsicWidths{}, err
 	}
 	if !finiteNonnegative(out.MinContent) || !finiteNonnegative(out.MaxContent) || out.MinContent > out.MaxContent {

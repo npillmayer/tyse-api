@@ -21,6 +21,8 @@ func panel(children string) string { return `<div data-call>` + children + "</di
 type lines struct {
 	groups                                   []content.Box
 	released, preflights, measurements, fits int
+	faultOwner                               content.Box
+	fault                                    error
 }
 
 type line struct {
@@ -40,6 +42,9 @@ func (b *lines) MeasureGroup(_ context.Context, h content.GroupHandle, q content
 	if h.(*line).input.Group != q.Group {
 		return layout.IntrinsicWidths{}, content.ErrInvalidPreparation
 	}
+	if b.fault != nil && q.Owner == b.faultOwner {
+		return layout.IntrinsicWidths{}, b.fault
+	}
 	w := float32(len(h.(*line).input.Text))
 	return layout.IntrinsicWidths{MinContent: w, MaxContent: w}, nil
 }
@@ -53,6 +58,9 @@ func (b *lines) FitGroup(_ context.Context, h content.GroupHandle, q content.Gro
 	g := h.(*line).input
 	if g.Group != q.Group || g.Owner != q.Owner {
 		return layout.FitFailed, content.ErrInvalidPreparation
+	}
+	if b.fault != nil && q.Owner == b.faultOwner {
+		return layout.FitFailed, b.fault
 	}
 	var height float32
 	if g.Text != "" {

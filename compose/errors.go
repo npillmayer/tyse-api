@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/npillmayer/css-box-layout/layout"
 	"github.com/npillmayer/pagelayout/content"
 )
 
@@ -48,3 +49,26 @@ func (e *Error) Unwrap() error { return e.Err }
 func failure(op string, root content.Box, err error) error {
 	return &Error{Op: op, Root: root, Err: err}
 }
+
+// TrialSlot reports the original zero-based input slot if an authored
+// formatter's first failure occurred while measuring or laying out an
+// admitted child. Pass the [layout.ExtensionError] recovered with [errors.As].
+// TrialSlot returns -1, false when the failure has no known child.
+func TrialSlot(failure *layout.ExtensionError) (int, bool) {
+	// A nested or joined error can belong to a different invocation.
+	if failure != nil {
+		if detail, ok := failure.Err.(*trialChildFailure); ok && detail.key == failure.Capability {
+			return detail.slot, true
+		}
+	}
+	return -1, false
+}
+
+type trialChildFailure struct {
+	key   layout.Capability
+	slot  int
+	cause error
+}
+
+func (e *trialChildFailure) Error() string { return e.cause.Error() }
+func (e *trialChildFailure) Unwrap() error { return e.cause }

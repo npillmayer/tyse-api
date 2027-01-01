@@ -23,13 +23,12 @@ a call fails.
 | Diagnose a failed call | [Find the failure](#9-find-the-failure) |
 
 **Where this runs.** The examples are small Go clients of the public
-API. The [TySE command](../../tyse/README.md#content-extensions) currently
-ships an empty list of Go definitions. It omits `--extension` and has
-no Starlark discovery or loading mechanism. Adding `data-tyse` to HTML
-or placing a `.star` file beside it won't activate these examples.
-The application must select the implementation. For the design decisions
-and the checks behind them, see the [design](EXT-CALL-DESIGN.md) and
-[implementation plan](EXT-CALL-PLAN.md).
+API. The [TySE command](../../tyse/README.md#content-extensions) accepts
+trusted formatters through `--starlark NAME=FILE` and currently ships no
+Go extensions. The application must select the implementation. Adding
+`data-tyse` to HTML or placing a `.star` file beside it won't activate
+these examples on its own. See the [design](EXT-CALL-DESIGN.md) and
+[implementation plan](EXT-CALL-PLAN.md) for the decisions and tests.
 
 ## 1. Choose a kind
 
@@ -1116,6 +1115,13 @@ with a bad attribute, return `&extensions.AttributeError{Attribute: key,
 Err: cause}` alongside the definition. This lets the service report a
 nesting error first. The [error helpers](../extensions/errors.go) map
 later errors to the correct occurrence and preserve the original cause.
+
+For a trial failure, use `errors.As(b.TrialError(err), &at)`. Suppose
+native layout fails for Rosemary in the Herbs section. Rosemary is
+`r.args.entries[1]`. Its position in the whole section is `Slot == 2`
+because the heading occupies slot 0. If the script passes a zero width
+to `layout_at`, the bridge rejects it before looking up the child.
+In that case `Slot` stays at -1.
 
 | Where it failed | What to check first |
 | --- | --- |

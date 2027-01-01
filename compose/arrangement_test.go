@@ -314,34 +314,35 @@ func TestArrangementExecutionScope(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		want error
+		slot int
 		call func(compose.ComposeRequest) error
 	}{
-		{"layout descendant", compose.ErrUnadmittedContent, func(r compose.ComposeRequest) error {
+		{"layout descendant", compose.ErrUnadmittedContent, -1, func(r compose.ComposeRequest) error {
 			_, err := r.Services.Layout(descendant, compose.LayoutRequest{Width: 20})
 			return err
 		}},
-		{"measure descendant", compose.ErrUnadmittedContent, func(r compose.ComposeRequest) error {
+		{"measure descendant", compose.ErrUnadmittedContent, -1, func(r compose.ComposeRequest) error {
 			_, err := r.Services.Intrinsic(descendant, compose.IntrinsicRequest{Width: 20})
 			return err
 		}},
-		{"compose nested", layout.ErrUnsupportedCapability, func(r compose.ComposeRequest) error {
+		{"compose nested", layout.ErrUnsupportedCapability, -1, func(r compose.ComposeRequest) error {
 			_, err := r.Services.Compose(nested, q)
 			return err
 		}},
-		{"measure nested", layout.ErrUnsupportedCapability, func(r compose.ComposeRequest) error {
+		{"measure nested", layout.ErrUnsupportedCapability, -1, func(r compose.ComposeRequest) error {
 			_, err := r.Services.MeasureContainer(nested, q)
 			return err
 		}},
-		{"recursive", layout.ErrExtensionCycle, func(r compose.ComposeRequest) error {
+		{"recursive", layout.ErrExtensionCycle, -1, func(r compose.ComposeRequest) error {
 			_, err := r.Services.Compose(x.container, q)
 			return err
 		}},
-		{"step cap", layout.ErrFitLimit, func(r compose.ComposeRequest) error {
+		{"step cap", layout.ErrFitLimit, 0, func(r compose.ComposeRequest) error {
 			_, err := r.Services.Layout(r.Items[0], compose.LayoutRequest{Width: 20, MaxSteps: 1})
 			return err
 		}},
-		{"negative width", compose.ErrInvalidRequest, func(r compose.ComposeRequest) error {
-			_, err := r.Services.Intrinsic(r.Items[0], compose.IntrinsicRequest{Width: -1})
+		{"negative width", compose.ErrInvalidRequest, 1, func(r compose.ComposeRequest) error {
+			_, err := r.Services.Intrinsic(r.Items[1], compose.IntrinsicRequest{Width: -1})
 			return err
 		}},
 	} {
@@ -356,20 +357,31 @@ func TestArrangementExecutionScope(t *testing.T) {
 				}
 				return row, nil // Deliberately ignore the service failure.
 			}), compose.ExecutionConfig{Formatters: []compose.FormatterBinding{{Container: nested, Callback: hookFormatter{}}}})
-			if err := x.fit(t, e); !errors.Is(err, tc.want) {
+			err := x.fit(t, e)
+			if !errors.Is(err, tc.want) {
 				t.Fatalf("expected %v, got %v", tc.want, err)
 			}
+			checkTrialSlot(t, err, "compose", tc.slot)
 			if err := x.fit(t, good); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
+	// With one unit, the first Layout call fails before input admission.
+	early := x.execution(t, compose.FormatterFunc(twoColumns), compose.ExecutionConfig{MaxWork: 1})
+	err := x.fit(t, early)
+	if !errors.Is(err, layout.ErrWorkLimit) {
+		t.Fatal(err)
+	}
+	checkTrialSlot(t, err, "compose", -1)
 	// The invocation and two Layout calls would cost only three units
 	// if the child fitter did not inherit this execution's budget.
 	limited := x.execution(t, compose.FormatterFunc(twoColumns), compose.ExecutionConfig{MaxWork: 3})
-	if err := x.fit(t, limited); !errors.Is(err, layout.ErrWorkLimit) {
+	err = x.fit(t, limited)
+	if !errors.Is(err, layout.ErrWorkLimit) {
 		t.Fatal(err)
 	}
+	checkTrialSlot(t, err, "compose", 0)
 	if err := x.fit(t, good); err != nil {
 		t.Fatal(err)
 	}
